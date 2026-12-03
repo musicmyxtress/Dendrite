@@ -49,7 +49,8 @@ public static class CdpRunner
     public static bool Installed => File.Exists(Path.Combine(ProgramsFolder, "modify.exe"));
 
     // Progress lines and the version banner say nothing useful when a run fails.
-    private static readonly Regex Noise = new(@"^\s*(\d+ min\s+[\d.]+ sec|CDP Release.*)\s*$", RegexOptions.Compiled);
+    private static readonly Regex Progress = new(@"\d+ min\s+[\d.]+ sec", RegexOptions.Compiled);
+    private static readonly Regex Noise =new(@"^\s*(\d+ min\s+[\d.]+ sec|CDP Release.*)\s*$", RegexOptions.Compiled);
 
     /// <summary>
     /// Runs program (e.g. "blur") with the given arguments in workDir.
@@ -197,7 +198,7 @@ public static class CdpRunner
     private static readonly Regex Shouting = new(@"\b(ERROR|INCORRECT USE|WARNING|CANNOT ACHIEVE TASK|INVALID DATA)\s*:?\s*", RegexOptions.Compiled);
 
     /// <summary>CDP's reason with a capital and a full stop, ready to speak after "Gate didn't work."</summary>
-    private static string Sentence(string s)
+    internal static string Sentence(string s)
     {
         s = s.Trim();
         if (s.Length == 0) return s;
@@ -208,9 +209,11 @@ public static class CdpRunner
     public static string Num(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
     /// <summary>The meaningful lines of CDP's output, joined into one short paragraph.</summary>
-    private static string Explain(string text)
+    internal static string Explain(string text)
     {
-        var lines = text.Split('\n')
+        // Progress times are overwritten in place with \r or backspaces, so the
+        // reason can share a line with them: "0 min 17.83 secERROR: ...". Cut them anywhere.
+        var lines = Progress.Replace(text.Replace('\b', '\n').Replace('\r', '\n'), "\n").Split('\n')
             .Select(l => l.Trim())
             .Where(l => l.Length > 0 && !Noise.IsMatch(l))
             .Select(l => Shouting.Replace(l, "").Trim())

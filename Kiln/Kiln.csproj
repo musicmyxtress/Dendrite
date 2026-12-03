@@ -29,4 +29,7 @@
     </Content>
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kiln.Check" />
+  </ItemGroup>
 </Project>

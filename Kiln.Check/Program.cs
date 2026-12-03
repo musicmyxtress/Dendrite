@@ -102,6 +102,13 @@ foreach (var def in Catalog.All)
     var tri = SecondHarmonic("Triangle tone");
     Expect(saw > 0.3 && tri < 0.05, $"sawtooth has a 2nd harmonic ({saw:0.00} of the fundamental), triangle doesn't ({tri:0.00})");
 }
+// CDP's progress counter shares a line with its reason; only the reason is spoken.
+foreach (var raw in new[] { "0 min 17.83 secERROR: Buffer overflow: cycle(set) too long at 23.777234 secs.",
+                            "0 min  0.00 sec\r0 min  0.00 secERROR: cycle_search exceeds buffer size.\n" })
+{
+    var said = CdpRunner.Sentence(CdpRunner.Explain(raw));
+    Expect(!said.Contains(" sec") || said.Contains("secs."), $"progress cut from CDP's reason: \"{said}\"");
+}
 // Every process names itself the way the CDP manual does.
 {
     var unnamed = Catalog.All.Where(d => d.CdpName.Length == 0).Select(d => d.Name).ToList();
