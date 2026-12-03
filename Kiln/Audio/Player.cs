@@ -24,6 +24,9 @@ public sealed class Player : IDisposable
     /// <summary>Raised on the audio thread when a non-looping play reaches the end.</summary>
     public event Action? Ended;
 
+    /// <summary>Raised on the audio thread when playback fails, with a sentence fit to speak.</summary>
+    public event Action<string>? Failed;
+
     public bool IsPlaying { get; private set; }
     public bool IsLooping { get; private set; }
     public WaveFormat Format => _format;
@@ -105,12 +108,25 @@ public sealed class Player : IDisposable
             if (samples.Length == 0) return;
             var source = new Source(samples, format, loop);
             var shifter = new SmbPitchShiftingSampleProvider(source) { PitchFactor = (float)Math.Pow(2, _semitones / 12.0) };
-            var bypass = new Bypass(source, shifter, () => _semitones == 0);
+            ISampleProvider chain = new Bypass(source, shifter, () => _semitones == 0);
 
-            var output = new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 100);
-            output.Init(bypass);
+            // Match the speakers' own format before WasapiOut sees the sound. Left
+            // to itself, WasapiOut in shared mode played silence when the file's
+            // rate (often 44100) differed from the device's (often 48000).
+            var device = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var mix = device.AudioClient.MixFormat;
+            if (chain.WaveFormat.Channels == 1 && mix.Channels >= 2) chain = new MonoToStereoSampleProvider(chain);
+            else if (chain.WaveFormat.Channels == 2 && mix.Channels == 1) chain = new StereoToMonoSampleProvider(chain);
+            if (chain.WaveFormat.SampleRate != mix.SampleRate) chain = new WdlResamplingSampleProvider(chain, mix.SampleRate);
+
+            var output = new WasapiOut(device, AudioClientShareMode.Shared, useEventSync: true, latency: 100);
+            output.Init(chain);
             // WasapiOut stops by itself when the source returns 0 samples.
-            output.PlaybackStopped += (_, _) => { if (!loop && source.Finished) OnEnded(); };
+            output.PlaybackStopped += (_, e) =>
+            {
+                if (e.Exception != null) Failed?.Invoke("Playback stopped: " + e.Exception.Message);
+                if (!loop && source.Finished) OnEnded();
+            };
             output.Play();
 
             _out = output;

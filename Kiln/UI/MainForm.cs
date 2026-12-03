@@ -89,6 +89,7 @@ public sealed class MainForm : Form
         menu.Items.Add(help);
 
         _player.Ended += () => BeginInvoke(Refresh);
+        _player.Failed += text => BeginInvoke(() => { Say(text); Refresh(); });
         Shown += (_, _) =>
         {
             _summary.Focus();
@@ -257,6 +258,13 @@ public sealed class MainForm : Form
     private void TogglePlay(bool loop)
     {
         if (_session.Current == null) { Say("No sound yet. Control O opens one."); return; }
+        try { TogglePlayCore(loop); }
+        catch (Exception ex) { Say("Can't play: " + ex.Message); }
+        Refresh();
+    }
+
+    private void TogglePlayCore(bool loop)
+    {
         if (_player.IsPlaying)
         {
             var wasLooping = _player.IsLooping;
