@@ -10,10 +10,10 @@ namespace Kiln.UI;
 /// as you land on it, Enter opens a folder or chooses the sound, Backspace
 /// goes up.
 ///
-/// The top level is Places: your library, your sound folders (the same list
-/// Tonic keeps, %APPDATA%\Tonic\sound-folders.json, so adding one in either
-/// program adds it to both), Music, Downloads, Desktop and Documents, then
-/// the drives. Control+F at Places searches every place at once (Blake,
+/// The top level is Places: your sound folders only (the same list Tonic
+/// keeps, %APPDATA%\Tonic\sound-folders.json, so adding or removing one in
+/// either program does it in both), then the drives for browsing anywhere.
+/// Control+F at Places searches every sound folder at once (Blake,
 /// 2026-12-03: "searching for a sound in all my places right there
 /// together"); in a folder it searches that folder and everything under it.
 ///
@@ -67,7 +67,10 @@ public sealed class PlacesForm : Form
         Shown += (_, _) =>
         {
             _list.Focus();
-            Say($"Places. {PlaceCount()} places and your drives. Control F searches all your places at once. F1 for keys.");
+            var n = PlaceCount();
+            Say(n == 0
+                ? "Places. No sound folders yet, just your drives. Open a folder of sounds and press Control Shift F to make it a sound folder. F1 for keys."
+                : $"Places. {n} sound folder{(n == 1 ? "" : "s")} and your drives. Control F searches every sound folder at once. F1 for keys.");
             // Start reading every place now, so the first search is quick.
             foreach (var (_, path) in Places()) IndexFor(path);
         };
@@ -84,27 +87,14 @@ public sealed class PlacesForm : Form
 
     // ---------- places and folders ----------
 
-    /// <summary>Your library, the sound folders, then the usual Windows places; each listed once, only if it exists.</summary>
-    private static List<(string Name, string Path)> Places()
-    {
-        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var candidates = new List<(string, string)> { ("Your library", Path.Combine(docs, "Tonic Library", "Samples")) };
-        candidates.AddRange(SoundFolders.Present.Select(f => (Readable(f.Name), f.Path)));
-        candidates.Add(("Music", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)));
-        candidates.Add(("Downloads", Path.Combine(home, "Downloads")));
-        candidates.Add(("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.Desktop)));
-        candidates.Add(("Documents", docs));
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var places = new List<(string, string)>();
-        foreach (var (name, path) in candidates)
-            if (!string.IsNullOrEmpty(path) && Directory.Exists(path) && seen.Add(Path.GetFullPath(path).TrimEnd('\\')))
-                places.Add((name, path));
-        return places;
-    }
-
-    private static bool IsSoundFolder(string name) => SoundFolders.Present.Any(f => Readable(f.Name) == name);
-
+    /// <summary>
+    /// Places are the sound folders and nothing else: the list Tonic keeps,
+    /// each added with Control+Shift+F and removable with Delete twice. Blake,
+    /// 2026-12-03: fixed Windows places (Documents, Music, Desktop...) pulled in
+    /// every project's test sounds, repeated Splice, and couldn't be removed.
+    /// </summary>
+    private static List<(string Name, string Path)> Places() =>
+        SoundFolders.Present.Select(f => (Readable(f.Name), f.Path)).ToList();
     private int PlaceCount() => Places().Count;
 
     /// <summary>A name read as words: "KSHMR_Kick_01" is read "KSHMR Kick 01", not with "underline"s.</summary>
@@ -119,7 +109,7 @@ public sealed class PlacesForm : Form
             if (folder == null)
             {
                 foreach (var (name, path) in Places())
-                    entries.Add(new Entry($"{name}, {(IsSoundFolder(name) ? "sound folder" : "place")}", path, true));
+                    entries.Add(new Entry($"{name}, sound folder", path, true));
                 foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady))
                     entries.Add(new Entry($"{d.Name.TrimEnd('\\')} drive{(string.IsNullOrEmpty(d.VolumeLabel) ? "" : ", " + d.VolumeLabel)}", d.RootDirectory.FullName, true));
             }
@@ -172,7 +162,7 @@ public sealed class PlacesForm : Form
 
     private Entry? Selected() => _list.SelectedItem as Entry;
 
-    private string Scope() => _folder == null ? "all your places" : "this folder and everything under it";
+    private string Scope() => _folder == null ? "all your sound folders" : "this folder and everything under it";
 
     private string Summary()
     {
@@ -279,7 +269,7 @@ public sealed class PlacesForm : Form
     {
         if (_folder != null || _searchText != null || Selected() is not { IsFolder: true, Path: { } path }) return;
         var folder = SoundFolders.Present.FirstOrDefault(f => string.Equals(f.Path.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
-        if (folder == null) { Say("Only sound folders can be removed. Your library and the Windows places always stay."); return; }
+        if (folder == null) { Say("That's a drive, not a sound folder."); return; }
         if (_deleteArmed != path || DateTime.Now - _deleteArmedAt > TimeSpan.FromSeconds(4))
         {
             _deleteArmed = path;
@@ -300,7 +290,7 @@ public sealed class PlacesForm : Form
         "Places keys. Arrows move, and each sound plays as you land on it. Space plays it again or stops it. " +
         "Enter opens a folder, or opens the sound in Kiln. Backspace goes up a folder, or out of search results. " +
         "Control Home goes back to Places. " +
-        "Control F searches: at Places, all your places at once; in a folder, that folder and everything under it. " +
+        "Control F searches: at Places, every sound folder at once; in a folder, that folder and everything under it. " +
         "Type words, a tempo like 120, or a key like A minor; Down or Enter moves into the results. " +
         "Alt Enter on a result opens its folder. Control Shift F makes a folder a sound folder, here and in Tonic; Delete twice on a sound folder at Places removes it. " +
         "Escape clears a search, or closes Places.";

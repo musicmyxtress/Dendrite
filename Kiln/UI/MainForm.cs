@@ -654,7 +654,7 @@ public sealed class MainForm : Form
         "Alt+Home: reset the pitch preview",
         "Control+Enter: apply the pitch preview as a new version",
         "Escape: stop, or cancel a process that is running",
-        "Control+O: open from Places, where sounds play as you arrow and Control+F searches every place at once (F1 there for its keys)",
+        "Control+O: open from Places, where sounds play as you arrow and Control+F searches every sound folder at once (F1 there for its keys)",
         "Control+Shift+O: open with the Windows file dialog.  Control+S: save the current version as a new file",
         "Control+Z, Control+Y: undo and redo versions",
         "Control+Shift+Backspace: start over from the original, after a warning",
