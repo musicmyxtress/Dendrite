@@ -1,0 +1,28 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kiln", "Kiln\Kiln.csproj", "{81671033-668D-44A9-9210-45BF92535BE0}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kiln.Check", "Kiln.Check\Kiln.Check.csproj", "{DDB992AA-0254-4141-A7CF-BDD7EBB60A26}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{81671033-668D-44A9-9210-45BF92535BE0}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{81671033-668D-44A9-9210-45BF92535BE0}.Debug|Any CPU.Build.0 = Debug|x64
+		{81671033-668D-44A9-9210-45BF92535BE0}.Release|Any CPU.ActiveCfg = Release|x64
+		{81671033-668D-44A9-9210-45BF92535BE0}.Release|Any CPU.Build.0 = Release|x64
+		{DDB992AA-0254-4141-A7CF-BDD7EBB60A26}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{DDB992AA-0254-4141-A7CF-BDD7EBB60A26}.Debug|Any CPU.Build.0 = Debug|x64
+		{DDB992AA-0254-4141-A7CF-BDD7EBB60A26}.Release|Any CPU.ActiveCfg = Release|x64
+		{DDB992AA-0254-4141-A7CF-BDD7EBB60A26}.Release|Any CPU.Build.0 = Release|x64
+	EndGlobalSection
+EndGlobal

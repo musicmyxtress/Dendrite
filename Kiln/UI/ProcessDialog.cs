@@ -1,0 +1,156 @@
+using Kiln.Audio;
+using Kiln.Cdp;
+using Kiln.Speech;
+
+namespace Kiln.UI;
+
+/// <summary>
+/// The settings for one process, with live auditioning. Each setting is a
+/// labelled spin box: arrow it, and a moment after you stop, Kiln runs the
+/// process on a few seconds of the sound (from where you last stopped
+/// playing) and plays the result. Arrow again and the run in progress is
+/// killed and a new one starts, so you hear your latest value. Auditions are
+/// scratch files and never become versions. Enter applies the process to the
+/// whole sound; Escape throws everything away.
+/// </summary>
+public sealed class ProcessDialog : Form
+{
+    private const int AuditionSeconds = 6;
+    private const int GeneratorAuditionSeconds = 3;
+    private const int SettleMs = 350;
+
+    private readonly ProcessDef _def;
+    private readonly Player _player;
+    private readonly Session _session;
+    private readonly SpeechManager _speech;
+    private readonly int _generatorRate;
+    private readonly List<NumericUpDown> _boxes = new();
+    private readonly CheckBox _auto;
+    private readonly System.Windows.Forms.Timer _settle = new() { Interval = SettleMs };
+    private readonly List<string> _scratch = new();
+    private CancellationTokenSource? _run;
+    private string? _excerpt;
+
+    public double[] Values => _boxes.Select(b => (double)b.Value).ToArray();
+
+    public ProcessDialog(ProcessDef def, Player player, Session session, SpeechManager speech, int generatorRate)
+    {
+        _def = def;
+        _player = player;
+        _session = session;
+        _speech = speech;
+        _generatorRate = generatorRate;
+
+        Text = def.Name;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MinimizeBox = MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        KeyPreview = true;
+
+        var layout = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown,
+            AutoSize = true,
+            Padding = new Padding(12),
+            WrapContents = false,
+        };
+        Controls.Add(layout);
+
+        layout.Controls.Add(new Label { Text = def.Description, AutoSize = true, MaximumSize = new Size(420, 0) });
+
+        foreach (var p in def.Params)
+        {
+            var unit = p.Unit.Length > 0 ? $" ({p.Unit})" : "";
+            layout.Controls.Add(new Label { Text = p.Label + unit, AutoSize = true, Margin = new Padding(3, 10, 3, 0) });
+            var box = new NumericUpDown
+            {
+                Minimum = (decimal)p.Min,
+                Maximum = (decimal)p.Max,
+                Value = (decimal)p.Default,
+                Increment = (decimal)p.Step,
+                DecimalPlaces = p.Decimals,
+                Width = 160,
+                AccessibleName = p.Label + (p.Unit.Length > 0 ? ", " + p.Unit : ""),
+            };
+            box.ValueChanged += (_, _) => { if (_auto!.Checked) { _settle.Stop(); _settle.Start(); } };
+            _boxes.Add(box);
+            layout.Controls.Add(box);
+        }
+
+        _auto = new CheckBox { Text = "&Audition as I change settings", Checked = true, AutoSize = true, Margin = new Padding(3, 12, 3, 3) };
+        layout.Controls.Add(_auto);
+
+        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 10, 0, 0) };
+        var apply = new Button { Text = "A&pply", DialogResult = DialogResult.OK, AutoSize = true };
+        var audition = new Button { Text = "Audition &now (F5)", AutoSize = true };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+        audition.Click += (_, _) => StartAudition();
+        buttons.Controls.AddRange(new Control[] { apply, audition, cancel });
+        layout.Controls.Add(buttons);
+        AcceptButton = apply;
+        CancelButton = cancel;
+
+        _settle.Tick += (_, _) => { _settle.Stop(); StartAudition(); };
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.F5) { e.Handled = true; StartAudition(); }
+        base.OnKeyDown(e);
+    }
+
+    private async void StartAudition()
+    {
+        _run?.Cancel();
+        var cts = _run = new CancellationTokenSource();
+        var values = Values;
+        try
+        {
+            string? input = null;
+            if (_def.Kind == ProcessKind.Generator)
+            {
+                for (var i = 0; i < _def.Params.Count; i++)
+                    if (_def.Params[i].IsDuration) values[i] = Math.Min(values[i], GeneratorAuditionSeconds);
+            }
+            else
+            {
+                if (_session.Current == null) { _speech.Speak("Nothing to audition on. Open or generate a sound first.", true); return; }
+                if (_excerpt == null)
+                {
+                    _excerpt = Track(_session.ScratchPath("excerpt"));
+                    _player.WriteExcerpt(_excerpt, AuditionSeconds);
+                }
+                input = _excerpt;
+            }
+
+            var output = Track(_session.ScratchPath("result"));
+            _player.Stop();
+            await Engine.RenderAsync(_def, input, values, output, _generatorRate, cts.Token);
+            if (cts.IsCancellationRequested || IsDisposed) return;
+            _player.PlayFile(output);
+        }
+        catch (OperationCanceledException) { /* a newer audition replaced this one */ }
+        catch (Exception ex) when (!cts.IsCancellationRequested)
+        {
+            _speech.Speak(ex.Message, true);
+        }
+    }
+
+    private string Track(string path)
+    {
+        _scratch.Add(path);
+        return path;
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _settle.Stop();
+        _run?.Cancel();
+        _player.Stop();
+        foreach (var f in _scratch)
+            try { File.Delete(f); } catch { /* may still be open; the session folder goes later anyway */ }
+        base.OnFormClosed(e);
+    }
+}
