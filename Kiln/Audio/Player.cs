@@ -197,14 +197,19 @@ public sealed class Player : IDisposable
                     _pos = 0;
                     continue;
                 }
-                Array.Copy(_data, _pos, buffer, offset + filled, n);
+                // Element by element, never Array.Copy or Array.Clear: when no
+                // converter sits between this and WasapiOut, "buffer" is
+                // NAudio's WaveBuffer, a byte[] posing as a float[]. Bulk array
+                // calls see the byte[] and throw (Copy) or clear a quarter of
+                // the samples (Clear); indexing goes through the float view.
+                for (var i = 0; i < n; i++) buffer[offset + filled + i] = _data[_pos + i];
                 _pos += n;
                 filled += n;
             }
             if (filled < count && !Finished)
             {
                 // Pad with silence so the last block plays out, then say we're done.
-                Array.Clear(buffer, offset + filled, count - filled);
+                for (var i = offset + filled; i < offset + count; i++) buffer[i] = 0f;
                 Finished = true;
                 return count;
             }
