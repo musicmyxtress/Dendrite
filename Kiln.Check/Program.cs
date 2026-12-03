@@ -79,6 +79,19 @@ foreach (var def in Catalog.All)
         Console.WriteLine($"FAIL {def.Name,-24} {ex.Message}");
     }
 }
+// Every process names itself the way the CDP manual does.
+{
+    var unnamed = Catalog.All.Where(d => d.CdpName.Length == 0).Select(d => d.Name).ToList();
+    if (unnamed.Count > 0) { failures++; Console.WriteLine($"FAIL no manual name: {string.Join(", ", unnamed)}"); }
+    string Named(string n) => Catalog.All.First(d => d.Name == n).CdpName;
+    foreach (var (kiln, cdp) in new[] { ("Shuffle the spectrum", "blur shuffle"), ("Stadium echo", "modify revecho mode 3"), ("Blur", "blur blur"), ("Weave the spectrum", "blur weave"), ("Tremolo", "tremolo mode 1") })
+    {
+        var ok = Named(kiln) == cdp;
+        if (!ok) failures++;
+        Console.WriteLine($"{(ok ? "OK  " : "FAIL")} manual name of {kiln}: {Named(kiln)}");
+    }
+    Console.WriteLine("manual names: " + string.Join("; ", Catalog.All.Select(d => $"{d.Name} = {d.CdpName}")));
+}
 // Player.Read must also read what CDP wrote, and an excerpt must be writable.
 var p = new Player();
 p.Load(v0.Path);

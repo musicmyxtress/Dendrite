@@ -56,6 +56,41 @@ public static class Catalog
 
     private static string[] A(params string[] a) => a;
 
+    /// <summary>
+    /// blur shuffle's domain-image, e.g. "abcd-acbbdaca": the first letters
+    /// name consecutive groups, the image replays them in a seeded random order.
+    /// Same numbers, same pattern, so a take can be found again.
+    /// </summary>
+    internal static string ShufflePattern(int letters, int length, int seed)
+    {
+        var rng = new Random(seed);
+        var domain = new string(Enumerable.Range(0, letters).Select(k => (char)('a' + k)).ToArray());
+        var image = new string(Enumerable.Range(0, length).Select(_ => domain[rng.Next(letters)]).ToArray());
+        return domain + "-" + image;
+    }
+
+    /// <summary>
+    /// A blur weave step list that obeys CDP's rules: the path never goes back
+    /// before where it started, and ends somewhere after it. Lean is the chance
+    /// each step goes forward.
+    /// </summary>
+    internal static string WeavePath(int steps, int largest, double lean, int seed)
+    {
+        var rng = new Random(seed);
+        var at = 0;
+        var path = new List<int>();
+        for (var k = 0; k < steps; k++)
+        {
+            var size = rng.Next(1, largest + 1);
+            var step = rng.NextDouble() < lean ? size : -size;
+            if (at + step < 0) step = -step; // rule 2: never before the start window
+            at += step;
+            path.Add(step);
+        }
+        if (at <= 0) path[^1] += 1 - at; // rule 3: finish after the start window
+        return string.Join("\n", path) + "\n";
+    }
+
     // ---- generators ----
 
     private static ProcessDef Tone(string name, int mode, string description) => new()
@@ -158,6 +193,22 @@ public static class Catalog
         D("Remove loudest partials", Spectral, Spec, "Takes out the strongest partials moment by moment, leaving the ghost.",
             new[] { P("Partials removed", 1, 8192, 5, 1) },
             (i, o, v) => ("blur", A("suppress", i!, o, N(v[0])))),
+        D("Spread the spectrum", Spectral, Spec, "Smears each spectral peak into the frequencies around it: pitch dissolving into noise.",
+            new[] { P("Spreading", 0, 1, 1, 0.05, 2), P("Bands per octave", 1, 12, 12, 1, 0, "for finding the peaks; CDP allows 12 at most") },
+            (i, o, v) => ("blur", A("spread", i!, o, "-p" + N(v[1]), "-s" + N(v[0])))),
+        D("Shuffle the spectrum", Spectral, Spec,
+            "Cuts time into small groups of moments and replays them in a random repeating pattern, some repeated, some dropped.",
+            new[] { P("Pattern letters", 2, 26, 4, 1, 0, "groups in each pattern"), P("Pattern length", 1, 64, 8, 1, 0, "groups played"),
+                    P("Group size", 1, 10000, 8, 1, 0, "windows"), Variation },
+            (i, o, v) => ("blur", A("shuffle", i!, o, ShufflePattern((int)v[0], (int)v[1], (int)v[3]), N(v[2])))),
+        new ProcessDef
+        {
+            Name = "Weave the spectrum", Menu = Spectral, Kind = Spec,
+            Description = "Steps forwards and backwards through the sound's moments in a random repeating path, stuttering and doubling back as it goes.",
+            Params = new[] { P("Steps in the path", 2, 64, 8, 1), P("Largest step", 1, 1000, 12, 1, 0, "windows"), P("Forward lean", 0, 1, 0.6, 0.05, 2, "0 any way, 1 always forward"), Variation },
+            Build = (i, o, v) => ("blur", A("weave", i!, o, "weave.txt")),
+            Files = v => new[] { ("weave.txt", WeavePath((int)v[0], (int)v[1], v[2], (int)v[3])) },
+        },
         D("Trace loudest partials", Spectral, Spec, "Keeps only the strongest partials: a clean, whistling outline.",
             new[] { P("Partials kept", 1, 8192, 10, 1) },
             (i, o, v) => ("hilite", A("trace", "1", i!, o, N(v[0])))),

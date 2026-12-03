@@ -17,6 +17,10 @@ public static class Engine
         Directory.CreateDirectory(work);
         try
         {
+            if (def.Files != null)
+                foreach (var (name, text) in def.Files(values))
+                    File.WriteAllText(Path.Combine(work, name), text);
+
             if (def.Kind == ProcessKind.Generator)
             {
                 var (prog, args) = def.Build(null, "out.wav", WithRate(values, generatorSampleRate));

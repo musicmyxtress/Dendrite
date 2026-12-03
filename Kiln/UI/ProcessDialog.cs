@@ -58,7 +58,9 @@ public sealed class ProcessDialog : Form
         };
         Controls.Add(layout);
 
-        layout.Controls.Add(new Label { Text = def.Description, AutoSize = true, MaximumSize = new Size(420, 0) });
+        // The manual's name goes last, so the plain description is heard first.
+        var manual = def.CdpName.Length > 0 ? $" In the CDP manual: {def.CdpName}." : "";
+        layout.Controls.Add(new Label { Text = def.Description + manual, AutoSize = true, MaximumSize = new Size(420, 0) });
 
         foreach (var p in def.Params)
         {
