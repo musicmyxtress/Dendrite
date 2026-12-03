@@ -151,6 +151,28 @@ public sealed class Player : IDisposable
     public void Preview(double from, double to) =>
         PlayBuffer(_samples, _format, loop: false, trackPosition: false, from, to, _gain);
 
+    /// <summary>
+    /// Scrubbing: plays a slice starting at a point and leaves the cursor
+    /// (LastPosition) at that point, not at the slice's end, so each arrow
+    /// press steps on from where you are and a mark set next lands right there.
+    /// </summary>
+    public void Scrub(double at, double length)
+    {
+        at = Math.Clamp(at, 0, Seconds);
+        Preview(at, Math.Min(Seconds, at + length));
+        LastPosition = at;
+    }
+
+    /// <summary>Moves the cursor without touching what's sounding (a scrub slice keeps playing).</summary>
+    public void MoveCursor(double at)
+    {
+        lock (_gate)
+        {
+            if (_source != null) return; // a real play owns the position; Stop it first
+            LastPosition = Math.Clamp(at, 0, Seconds);
+        }
+    }
+
     private double _playFrom, _playTo;
     private bool _playLoop;
 

@@ -174,10 +174,66 @@ public sealed class MainForm : Form
                 case Keys.Shift | Keys.Right: NudgeMark(0.1); return true;
             }
         }
+        // Without marks, the arrows scrub through the sound.
+        else
+        {
+            switch (keyData)
+            {
+                case Keys.Left: ScrubBy(-0.1); return true;
+                case Keys.Right: ScrubBy(0.1); return true;
+                case Keys.Shift | Keys.Left: ScrubBy(-1); return true;
+                case Keys.Shift | Keys.Right: ScrubBy(1); return true;
+            }
+        }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private void Say(string text) => _speech.Speak(text, true);
+
+    // ---------- scrubbing ----------
+
+    private const double ScrubSlice = 0.15;   // seconds heard per step
+    private System.Windows.Forms.Timer? _scrubSpeak;
+    private DateTime _lastSlice;
+
+    /// <summary>
+    /// Left and Right (no marks): step through the sound and hear a short slice
+    /// at each step, so you can find where things happen, and hear plainly
+    /// when a stretch is silent. The cursor stays where you scrubbed: [ and ]
+    /// mark it. Holding a key moves on fast; slices start at most every
+    /// ~slice length, since restarting the output on every repeat would let
+    /// none of them reach the speakers. The position is said once you stop.
+    /// </summary>
+    private void ScrubBy(double step)
+    {
+        if (_session.Current == null) { Say("No sound yet."); return; }
+        var sliceSounding = DateTime.UtcNow - _lastSlice < TimeSpan.FromSeconds(ScrubSlice * 0.8);
+        var from = _player.Position;               // while playing, where the speakers have got to
+        if (_player.IsPlaying && !sliceSounding) _player.Stop();
+        var at = Math.Clamp(from + step, 0, _player.Seconds);
+        var hitEdge = at == from && step != 0;
+
+        if (!sliceSounding && at < _player.Seconds)
+        {
+            _player.Scrub(at, ScrubSlice);
+            _lastSlice = DateTime.UtcNow;
+        }
+        else _player.MoveCursor(at);
+
+        _scrubSpeak ??= new System.Windows.Forms.Timer { Interval = 500 };
+        _scrubSpeak.Stop();
+        _scrubSpeak.Tick -= SayScrubPosition;
+        _scrubSpeak.Tick += SayScrubPosition;
+        if (hitEdge) Say(at == 0 ? "Start." : "End.");
+        else _scrubSpeak.Start();
+    }
+
+    private void SayScrubPosition(object? sender, EventArgs e)
+    {
+        _scrubSpeak?.Stop();
+        var at = _player.Position;
+        Say(at >= _player.Seconds - 0.001 ? $"End, {Num(at)}." : Num(at));
+    }
 
     // ---------- files ----------
 
@@ -660,8 +716,12 @@ public sealed class MainForm : Form
         "Control+Shift+Backspace: start over from the original, after a warning",
         "Control+I: say what the sound is",
         "",
+        "Scrubbing (no marks set): Left and Right step a tenth of a second and play a",
+        "short slice there (Shift: a whole second). Hold to move fast. Silence sounds silent.",
+        "The time is said when you stop, and [ or ] marks the spot you scrubbed to.",
+        "",
         "Trimming: while it plays, [ marks the start and ] the end, where you hear them.",
-        "Left and Right nudge the last mark 10 ms (Shift: 100 ms) and play a snippet.",
+        "With marks set, Left and Right nudge the last mark 10 ms (Shift: 100 ms) and play a snippet.",
         "Control+Space plays the marked part; Shift+Space loops it.",
         "Control+T trims to the marks. Delete removes the marked part. Backslash clears the marks.",
         "Effect menus: Alt+G generators, Alt+T time, Alt+S spectral, Alt+D distort,",

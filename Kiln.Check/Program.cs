@@ -102,6 +102,26 @@ foreach (var def in Catalog.All)
     var tri = SecondHarmonic("Triangle tone");
     Expect(saw > 0.3 && tri < 0.05, $"sawtooth has a 2nd harmonic ({saw:0.00} of the fundamental), triangle doesn't ({tri:0.00})");
 }
+// Scrubbing: the cursor stays where the slice starts, and moving it doesn't stop a slice.
+{
+    var sp = new Player();
+    sp.Load(v0.Path);
+    sp.Scrub(1.0, 0.15);
+    var afterSlice = sp.Position;
+    sp.MoveCursor(1.1);
+    var stillPlaying = sp.IsPlaying;
+    var moved = sp.Position;
+    Thread.Sleep(400);
+    Expect(Math.Abs(afterSlice - 1.0) < 1e-9 && Math.Abs(moved - 1.1) < 1e-9 && stillPlaying && Math.Abs(sp.Position - 1.1) < 1e-9,
+        $"scrub cursor: {afterSlice:0.00} after slice, {moved:0.00} after moving, slice kept playing: {stillPlaying}, {sp.Position:0.00} once it ends");
+    sp.PlayRange(0.5, 3, false);
+    sp.MoveCursor(2.5); // a real play owns the position
+    Thread.Sleep(300);
+    var during = sp.Position;
+    sp.Stop();
+    Expect(during > 0.6 && during < 1.2, $"a real play's position isn't moved by the scrub cursor: {during:0.00}");
+    sp.Dispose();
+}
 // CDP's progress counter shares a line with its reason; only the reason is spoken.
 foreach (var raw in new[] { "0 min 17.83 secERROR: Buffer overflow: cycle(set) too long at 23.777234 secs.",
                             "0 min  0.00 sec\r0 min  0.00 secERROR: cycle_search exceeds buffer size.\n" })
