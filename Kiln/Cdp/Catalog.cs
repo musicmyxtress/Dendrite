@@ -126,7 +126,8 @@ public static class Catalog
             Params = new ParamDef[]
             {
                 new("Repeats", 1, 20, 3, 1, 0, "passes"),
-                new("Chunk length", 0.01, 1, 0.1, 0.01, 2, "seconds"),
+                // CDP's own floor is about 0.016 s; its ceiling is half the sound's length.
+                new("Chunk length", 0.02, 1, 0.1, 0.01, 2, "seconds"),
             },
             Build = (i, o, v) => ("modify", new[] { "radical", "2", i!, o, N(v[0]), N(v[1]) }),
         },

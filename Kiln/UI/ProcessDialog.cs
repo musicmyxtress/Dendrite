@@ -132,10 +132,41 @@ public sealed class ProcessDialog : Form
             _player.PlayFile(output);
         }
         catch (OperationCanceledException) { /* a newer audition replaced this one */ }
+        catch (CdpRangeException r) when (!cts.IsCancellationRequested && Engine.SettingFor(_def, values, r) is int i)
+        {
+            FitToRange(i, r, values);
+        }
         catch (Exception ex) when (!cts.IsCancellationRequested)
         {
-            _speech.Speak(ex.Message, true);
+            _speech.Speak(Engine.Explain(_def, values, ex), true);
         }
+    }
+
+    /// <summary>
+    /// CDP said a setting is out of range for this sound. The spin box learns
+    /// the limit it broke (only that one: the other may depend on the sound's
+    /// length, and the audition is only an excerpt), and moves inside it.
+    /// Moving it changes the value, which auditions again, so you hear the
+    /// nearest sound CDP will make rather than an error.
+    /// </summary>
+    private void FitToRange(int index, CdpRangeException r, double[] values)
+    {
+        var box = _boxes[index];
+        var p = _def.Params[index];
+        var scale = (decimal)Math.Pow(10, p.Decimals);
+        if (r.Value < r.Min)
+        {
+            // Round up to what the box can show, so the next arrow press lands inside too.
+            var min = Math.Ceiling((decimal)r.Min * scale) / scale;
+            if (min <= box.Maximum) box.Minimum = min; // raises Value with it
+        }
+        else
+        {
+            var max = Math.Floor((decimal)r.Max * scale) / scale;
+            if (max >= box.Minimum) box.Maximum = max; // lowers Value with it
+        }
+        var now = box.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _speech.Speak($"{Engine.Explain(_def, values, r)} Set to {now}.", true);
     }
 
     private string Track(string path)

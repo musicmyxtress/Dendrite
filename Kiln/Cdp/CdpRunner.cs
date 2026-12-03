@@ -1,13 +1,35 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Kiln.Cdp;
 
 /// <summary>A CDP program that failed, with a message fit to speak.</summary>
-public sealed class CdpException : Exception
+public class CdpException : Exception
 {
     public CdpException(string message) : base(message) { }
+}
+
+/// <summary>
+/// CDP refused a setting as out of range. Many of CDP's ranges depend on the
+/// sound itself (a chunk can't be longer than half the sound, say), so they
+/// can only be learned by asking. CDP numbers its parameters from 1.
+/// </summary>
+public sealed class CdpRangeException : CdpException
+{
+    public CdpRangeException(string message, int parameter, double value, double min, double max) : base(message)
+    {
+        Parameter = parameter;
+        Value = value;
+        Min = min;
+        Max = max;
+    }
+
+    public int Parameter { get; }
+    public double Value { get; }
+    public double Min { get; }
+    public double Max { get; }
 }
 
 /// <summary>
@@ -71,9 +93,29 @@ public static class CdpRunner
         {
             string text;
             lock (output) text = output.ToString();
+            Log.Write($"cdp {program} {string.Join(' ', psi.ArgumentList)} exited {proc.ExitCode}: {text.Trim()}");
+            var range = RangeError.Match(text);
+            if (range.Success
+                && double.TryParse(range.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+                && double.TryParse(range.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var lo)
+                && double.TryParse(range.Groups[4].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var hi))
+            {
+                throw new CdpRangeException($"A setting was out of range: {Num(v)}, where this sound allows {Num(lo)} to {Num(hi)}.",
+                    int.Parse(range.Groups[1].Value), v, lo, hi);
+            }
             throw new CdpException($"{program} failed: {Explain(text)}");
         }
     }
+
+    // "Parameter[2] Value (0.010000) out of range (0.016000 to 1.020748)"
+    private static readonly Regex RangeError = new(
+        @"Parameter\[(\d+)\]\s*Value\s*\(\s*([-\d.eE+]+)\s*\)\s*out of range\s*\(\s*([-\d.eE+]+)\s*to\s*([-\d.eE+]+)\s*\)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // CDP's shouted prefixes, which say nothing a listener needs.
+    private static readonly Regex Shouting = new(@"\b(ERROR|INCORRECT USE|WARNING)\s*:?\s*", RegexOptions.Compiled);
+
+    public static string Num(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
     /// <summary>The meaningful lines of CDP's output, joined into one short paragraph.</summary>
     private static string Explain(string text)
@@ -81,6 +123,8 @@ public static class CdpRunner
         var lines = text.Split('\n')
             .Select(l => l.Trim())
             .Where(l => l.Length > 0 && !Noise.IsMatch(l))
+            .Select(l => Shouting.Replace(l, "").Trim())
+            .Where(l => l.Length > 0)
             .Take(4)
             .ToList();
         return lines.Count == 0 ? "it gave no reason." : string.Join(" ", lines);

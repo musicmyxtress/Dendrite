@@ -86,6 +86,35 @@ public static class Engine
         await CdpRunner.RunAsync("pvoc", new[] { "synth", b, outWav }, work, token);
     }
 
+    /// <summary>
+    /// Which of the process's settings a range error is about. CDP counts its
+    /// own parameters, which don't always line up with Kiln's (a generator's
+    /// list includes the sample rate and channel count), so the reported value
+    /// decides: the setting holding that value, preferring CDP's position for it.
+    /// </summary>
+    public static int? SettingFor(ProcessDef def, double[] values, CdpRangeException r)
+    {
+        bool Holds(int i) => i >= 0 && i < def.Params.Count && i < values.Length
+            && Math.Abs(values[i] - r.Value) <= Math.Max(1e-4, Math.Abs(r.Value) * 1e-4);
+        if (Holds(r.Parameter - 1)) return r.Parameter - 1;
+        var matches = Enumerable.Range(0, Math.Min(def.Params.Count, values.Length)).Where(Holds).ToList();
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    /// <summary>A failure as a sentence: range errors name the setting and the allowed limit.</summary>
+    public static string Explain(ProcessDef def, double[] values, Exception ex)
+    {
+        if (ex is CdpRangeException r && SettingFor(def, values, r) is int i)
+        {
+            var p = def.Params[i];
+            var unit = p.Unit.Length > 0 && !p.Unit.Contains(' ') ? " " + p.Unit : "";
+            return r.Value < r.Min
+                ? $"{p.Label} can't go below {CdpRunner.Num(r.Min)}{unit} for this sound."
+                : $"{p.Label} can't go above {CdpRunner.Num(r.Max)}{unit} for this sound.";
+        }
+        return ex.Message;
+    }
+
     private static int ChannelCount(string path)
     {
         using var r = new WaveFileReader(path);

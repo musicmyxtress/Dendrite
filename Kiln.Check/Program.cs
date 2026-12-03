@@ -83,6 +83,25 @@ using (var g = new Session())
     b.Dispose();
 }
 
+// A setting CDP rejects as out of range becomes a sentence naming the setting.
+{
+    var shred = Catalog.All.First(d => d.Name == "Shred");
+    var bad = new[] { 3.0, 0.01 };
+    try
+    {
+        await Engine.RenderAsync(shred, v0.Path, bad, session.NewPath(), 44100, CancellationToken.None);
+        Expect(false, "shred with a 0.01 s chunk should be refused");
+    }
+    catch (CdpRangeException r)
+    {
+        var which = Engine.SettingFor(shred, bad, r);
+        var said = Engine.Explain(shred, bad, r);
+        Expect(which == 1, $"range error maps to Chunk length (got {which?.ToString() ?? "none"})");
+        // The floor depends on the sample rate (0.016 at 48 kHz, 0.017 at 44.1), so check the shape.
+        Expect(said.StartsWith("Chunk length can't go below 0.01") && said.EndsWith("seconds for this sound."), $"says: {said}");
+    }
+}
+
 // Trim and remove, through CDP, on the 3-second stereo source.
 using (var t = new Session())
 {

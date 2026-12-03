@@ -530,7 +530,12 @@ public sealed class MainForm : Form
             _player.Play(false);
         }
         catch (OperationCanceledException) { /* said when Escape was pressed */ }
-        catch (Exception ex) { Say(ex.Message); }
+        catch (Exception ex)
+        {
+            // A failed run never makes a version, so the sound is as it was.
+            try { File.Delete(output); } catch { }
+            Say($"{def.Name} didn't work. {Engine.Explain(def, values, ex)} Nothing changed.");
+        }
         finally
         {
             _work = null;
