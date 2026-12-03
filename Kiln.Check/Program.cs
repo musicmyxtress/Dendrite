@@ -39,6 +39,40 @@ p.Load(v0.Path);
 var ex1 = Path.Combine(session.Folder, "excerpt.wav");
 p.WriteExcerpt(ex1, 2);
 Console.WriteLine($"excerpt -> {Info(ex1)}");
+// Save state and Start over, on a session of its own.
+void Expect(bool ok, string what) { if (!ok) failures++; Console.WriteLine($"{(ok ? "OK  " : "FAIL")} {what}"); }
+using (var s = new Session())
+{
+    var orig = s.Open(src);
+    Expect(!s.CurrentIsUnsaved && s.SaveState == "unchanged", "fresh open is not unsaved work");
+    var files = new List<string>();
+    for (var i = 1; i <= 3; i++)
+    {
+        var path = s.NewPath();
+        File.Copy(orig.Path, path);
+        files.Add(path);
+        s.Add(path, $"step {i}");
+    }
+    Expect(s.CurrentIsUnsaved && s.SaveState == "not saved", "three steps in: current is unsaved");
+    s.MarkSaved(@"C:\somewhere\bell edit.wav");
+    Expect(!s.CurrentIsUnsaved && s.SaveState == "saved as bell edit", "after save: saved as bell edit");
+    s.Undo();
+    Expect(s.CurrentIsUnsaved, "undo off the saved version: unsaved again");
+    var dropped = s.StartOver();
+    Expect(dropped == 3, $"start over drops 3 versions (got {dropped})");
+    Expect(s.Current!.OnDisk && s.Current.Number == 0 && !s.CanRedo && !s.CanUndo, "start over lands on the original, no undo or redo");
+    Expect(files.All(f => !File.Exists(f)), "dropped versions' files are deleted");
+    Expect(File.Exists(s.Current.Path), "the original's copy is kept");
+    Expect(s.StartOver() == 0, "start over at the original does nothing");
+}
+using (var g = new Session())
+{
+    var path = g.NewPath();
+    File.Copy(src, path);
+    g.Add(path, "sine tone");
+    Expect(g.CurrentIsUnsaved, "a generated first sound counts as unsaved");
+}
+
 Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILED");
 return failures;
 

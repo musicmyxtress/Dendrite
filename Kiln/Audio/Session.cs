@@ -2,8 +2,12 @@ using NAudio.Wave;
 
 namespace Kiln.Audio;
 
-/// <summary>One state of the sound: a file in the session folder and what made it.</summary>
-public sealed record SoundVersion(int Number, string Path, string Description);
+/// <summary>
+/// One state of the sound: a file in the session folder and what made it.
+/// OnDisk marks the copy of a file you opened, which already exists outside
+/// Kiln, so it never counts as unsaved work. A generated sound is not on disk.
+/// </summary>
+public sealed record SoundVersion(int Number, string Path, string Description, bool OnDisk = false);
 
 /// <summary>
 /// The versions of the sound being worked on. The file you open is copied in
@@ -51,7 +55,56 @@ public sealed class Session : IDisposable
         var copy = NewPath();
         using (var reader = new AudioFileReader(path))
             WaveFileWriter.CreateWaveFile(copy, reader);
-        return Add(copy, "opened " + System.IO.Path.GetFileName(path));
+        var v = new SoundVersion(0, copy, "the original " + System.IO.Path.GetFileName(path), OnDisk: true);
+        _versions.Add(v);
+        _index = 0;
+        return v;
+    }
+
+    /// <summary>The version last saved with Save As, and where it went.</summary>
+    public SoundVersion? Saved { get; private set; }
+    public string? SavedPath { get; private set; }
+
+    public void MarkSaved(string path)
+    {
+        Saved = Current;
+        SavedPath = path;
+    }
+
+    /// <summary>
+    /// True when closing now would lose the sound you're hearing: it isn't
+    /// the original file and hasn't been saved. Versions you've undone past
+    /// don't count; you stepped away from them yourself.
+    /// </summary>
+    public bool CurrentIsUnsaved =>
+        Current is { } c && !c.OnDisk && !ReferenceEquals(c, Saved);
+
+    /// <summary>How many versions there are after the first, undone ones included.</summary>
+    public int ChangeCount => Math.Max(0, _versions.Count - 1);
+
+    /// <summary>The save state in words, for Control I and the summary.</summary>
+    public string SaveState => Current switch
+    {
+        null => "",
+        { OnDisk: true } => "unchanged",
+        var c when ReferenceEquals(c, Saved) => "saved as " + System.IO.Path.GetFileNameWithoutExtension(SavedPath),
+        _ => "not saved",
+    };
+
+    /// <summary>
+    /// Back to version 0, the original, with every later version dropped and
+    /// its file deleted. Returns how many were dropped; 0 means already there.
+    /// </summary>
+    public int StartOver()
+    {
+        var dropped = ChangeCount;
+        if (dropped == 0 && _index == 0) return 0;
+        foreach (var v in _versions.Skip(1))
+            try { File.Delete(v.Path); } catch { /* still playing; the folder goes at close */ }
+        _versions.RemoveRange(1, _versions.Count - 1);
+        _index = 0;
+        if (Saved != null && !ReferenceEquals(Saved, _versions[0])) { Saved = null; SavedPath = null; }
+        return dropped;
     }
 
     /// <summary>A fresh file name in the session folder, for a render to write to.</summary>

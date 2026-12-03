@@ -50,7 +50,8 @@ public sealed class MainForm : Form
 
         var file = new ToolStripMenuItem("&File");
         file.DropDownItems.Add(Item("&Open...", Keys.Control | Keys.O, OpenFile));
-        file.DropDownItems.Add(Item("&Save as...", Keys.Control | Keys.S, SaveAs));
+        file.DropDownItems.Add(Item("&Save as...", Keys.Control | Keys.S, () => SaveAs()));
+        file.DropDownItems.Add(Item("Start &over from the original...", Keys.Control | Keys.Shift | Keys.Back, StartOver));
         file.DropDownItems.Add(new ToolStripSeparator());
         file.DropDownItems.Add(Item("E&xit", Keys.Alt | Keys.F4, Close));
 
@@ -148,6 +149,7 @@ public sealed class MainForm : Form
     private void Open(string path)
     {
         if (Busy()) return;
+        if (!OfferToSave("opening another sound")) return;
         try
         {
             _player.Stop();
@@ -167,10 +169,57 @@ public sealed class MainForm : Form
         Refresh();
     }
 
-    private void SaveAs()
+    /// <summary>
+    /// Before something that would throw the current sound away (closing,
+    /// opening another): if it's unsaved, ask. Yes saves first, No goes on
+    /// without saving, Cancel stops. Returns whether to go on.
+    /// </summary>
+    private bool OfferToSave(string doing)
+    {
+        if (!_session.CurrentIsUnsaved) return true;
+        var v = _session.Current!;
+        var answer = MessageBox.Show(this,
+            $"Version {v.Number} of {_session.SourceName} isn't saved. Save it before {doing}?",
+            "Unsaved sound", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1);
+        return answer switch
+        {
+            DialogResult.Yes => SaveAs(),
+            DialogResult.No => true,
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Drops every version after the original and goes back to it, after a
+    /// warning that says how many versions go and whether the current one is
+    /// saved. No is the default button, so a stray Enter changes nothing.
+    /// </summary>
+    private void StartOver()
+    {
+        if (Busy()) return;
+        if (_session.Current == null) { Say("No sound yet."); return; }
+        var count = _session.ChangeCount;
+        if (count == 0) { Say("Already at the original. Nothing to clear."); return; }
+
+        var unsaved = _session.CurrentIsUnsaved ? $" Version {_session.Current.Number}, the one you're on, isn't saved." : "";
+        var answer = MessageBox.Show(this,
+            $"Start over? This drops all {count} version{(count == 1 ? "" : "s")} and goes back to the original {_session.SourceName}.{unsaved} This can't be undone.",
+            "Start over", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes) { Say("Kept everything."); return; }
+
+        _player.Stop();
+        _player.Semitones = 0;
+        _session.StartOver();
+        _player.Load(_session.Current.Path);
+        Say($"Started over. {count} version{(count == 1 ? "" : "s")} cleared. Back to the original, {Seconds()}.");
+        Refresh();
+    }
+
+    /// <summary>Saves the current version under a new name. Returns false if cancelled or it failed.</summary>
+    private bool SaveAs()
     {
         var v = _session.Current;
-        if (v == null) { Say("Nothing to save yet."); return; }
+        if (v == null) { Say("Nothing to save yet."); return false; }
         using var dlg = new SaveFileDialog
         {
             Title = "Save the current version as",
@@ -179,14 +228,21 @@ public sealed class MainForm : Form
             InitialDirectory = _lastFolder ?? Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
             OverwritePrompt = true,
         };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (dlg.ShowDialog(this) != DialogResult.OK) return false;
         try
         {
             File.Copy(v.Path, dlg.FileName, overwrite: true);
+            _session.MarkSaved(dlg.FileName);
             _lastFolder = Path.GetDirectoryName(dlg.FileName);
             Say("Saved as " + Path.GetFileNameWithoutExtension(dlg.FileName));
+            Refresh();
+            return true;
         }
-        catch (Exception ex) { Say("Couldn't save: " + ex.Message); }
+        catch (Exception ex)
+        {
+            Say("Couldn't save: " + ex.Message);
+            return false;
+        }
     }
 
     // ---------- playing ----------
@@ -342,7 +398,7 @@ public sealed class MainForm : Form
         var v = _session.Current!;
         var f = _player.Format;
         var ch = f.Channels switch { 1 => "mono", 2 => "stereo", var n => $"{n} channels" };
-        return $"Version {v.Number}, {v.Description}. {Seconds()}, {ch}, {f.SampleRate} hertz.";
+        return $"Version {v.Number}, {v.Description}, {_session.SaveState}. {Seconds()}, {ch}, {f.SampleRate} hertz.";
     }
 
     public override void Refresh()
@@ -377,6 +433,7 @@ public sealed class MainForm : Form
         "Escape: stop, or cancel a process that is running",
         "Control+O: open.  Control+S: save the current version as a new file",
         "Control+Z, Control+Y: undo and redo versions",
+        "Control+Shift+Backspace: start over from the original, after a warning",
         "Control+I: say what the sound is",
         "Alt+G, Alt+T, Alt+S, Alt+D: generators, time, spectral and distort menus",
         "",
@@ -385,6 +442,14 @@ public sealed class MainForm : Form
         "Enter applies to the whole sound. Escape throws it away."), "Kiln keys");
 
     private static string Num(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // Windows shutting down can't wait on a question; everything else asks.
+        if (e.CloseReason != CloseReason.WindowsShutDown && !OfferToSave("closing"))
+            e.Cancel = true;
+        base.OnFormClosing(e);
+    }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
