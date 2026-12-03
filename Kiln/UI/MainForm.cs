@@ -51,7 +51,10 @@ public sealed class MainForm : Form
         };
         Controls.Add(_summary);
 
-        var menu = new MenuStrip();
+        // Flow wraps the bar onto a second row when the window is too narrow.
+        // The default layout silently hides menus that don't fit, and their
+        // Alt keys stop working too: with 14 menus, everything after Echo vanished.
+        var menu = new MenuStrip { LayoutStyle = ToolStripLayoutStyle.Flow };
         MainMenuStrip = menu;
         menu.MenuActivate += (_, _) => _inMenu = true;
         menu.MenuDeactivate += (_, _) => _inMenu = false;
