@@ -23,6 +23,7 @@ public sealed class MainForm : Form
     private CancellationTokenSource? _work;
     private string? _workName;
     private string? _lastFolder;
+    private bool _inMenu;
 
     public MainForm(SpeechManager speech, string? openAtStart)
     {
@@ -46,6 +47,8 @@ public sealed class MainForm : Form
 
         var menu = new MenuStrip();
         MainMenuStrip = menu;
+        menu.MenuActivate += (_, _) => _inMenu = true;
+        menu.MenuDeactivate += (_, _) => _inMenu = false;
         Controls.Add(menu);
 
         var file = new ToolStripMenuItem("&File");
@@ -118,6 +121,10 @@ public sealed class MainForm : Form
     /// </summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        // While the menu bar is active (after Alt or Alt+letter), every key
+        // belongs to it: Escape must close it, Space and arrows must move in it.
+        if (_inMenu) return base.ProcessCmdKey(ref msg, keyData);
+
         switch (keyData)
         {
             case Keys.Space: TogglePlay(false); return true;
