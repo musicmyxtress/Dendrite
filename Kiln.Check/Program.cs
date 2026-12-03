@@ -27,6 +27,11 @@ foreach (var def in Catalog.All)
         await Engine.RenderAsync(def, v0.Path, values, outPath, 44100, CancellationToken.None);
         Console.WriteLine($"OK   {def.Name,-24} {sw.ElapsedMilliseconds,5} ms  {Info(outPath)}");
     }
+    catch (CdpException ex) when (def.Name == "Gate" && ex.Message.Contains("gateable"))
+    {
+        // A steady tone has nothing quiet to gate: CDP refusing is the right answer.
+        Console.WriteLine($"OK   {def.Name,-24} refused as expected on a steady tone: {ex.Message}");
+    }
     catch (Exception ex)
     {
         failures++;

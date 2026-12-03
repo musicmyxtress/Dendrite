@@ -3,9 +3,15 @@ using static Kiln.Cdp.ProcessDef;
 namespace Kiln.Cdp;
 
 /// <summary>
-/// The processes Kiln offers, hand-written for this first version. Every
-/// command line here was checked against the program's own usage text. Later
-/// this list can be generated from Soundshaper's process grid and cdparams.
+/// The processes Kiln offers. Every command line here was written from the
+/// program's own usage text, and Kiln.Check runs each one, with its default
+/// settings, on a real stereo sound. Menu names carry their Alt letter (&amp;),
+/// and no two top-level menus share one.
+///
+/// Processes that use randomness take a Variation setting, passed to CDP as
+/// its seed: the same number always gives the same result, so an audition
+/// matches what Enter makes, and both channels of a stereo sound get the same
+/// random choices and stay in step.
 /// </summary>
 public static class Catalog
 {
@@ -13,9 +19,44 @@ public static class Catalog
     public const string Time = "&Time";
     public const string Spectral = "&Spectral";
     public const string Distort = "&Distort";
+    public const string Echo = "E&cho and reverb";
+    public const string Grain = "G&rain";
+    public const string Filter = "Fi&lter";
+    public const string Modulate = "&Modulate";
+    public const string Extend = "E&xtend";
+    public const string Volume = "&Volume";
 
     /// <summary>The menu order of the process menus.</summary>
-    public static readonly string[] Menus = { Generators, Time, Spectral, Distort };
+    public static readonly string[] Menus = { Generators, Time, Spectral, Distort, Echo, Grain, Filter, Modulate, Extend, Volume };
+
+    // ---- small helpers so each process reads as one entry ----
+
+    private static ParamDef P(string label, double min, double max, double def, double step, int decimals = 0, string unit = "") =>
+        new(label, min, max, def, step, decimals, unit);
+
+    private static ParamDef Seconds(string label, double min, double max, double def, double step = 0.1, int decimals = 2) =>
+        new(label, min, max, def, step, decimals, "seconds");
+
+    private static ParamDef Hz(string label, double min, double max, double def, double step = 10) =>
+        new(label, min, max, def, step, 0, "hertz");
+
+    private static ParamDef Ms(string label, double min, double max, double def, double step = 5) =>
+        new(label, min, max, def, step, 0, "milliseconds");
+
+    private static readonly ParamDef Variation = new("Variation", 1, 256, 1, 1, 0, "a different random take for each number");
+
+    private static ProcessDef D(string name, string menu, ProcessKind kind, string description, ParamDef[] ps,
+        Func<string?, string, double[], (string, string[])> build) => new()
+    {
+        Name = name, Menu = menu, Kind = kind, Description = description, Params = ps, Build = build,
+    };
+
+    private static readonly ParamDef[] None = Array.Empty<ParamDef>();
+    private const ProcessKind Wave = ProcessKind.Wave, Mono = ProcessKind.MonoWave, Spec = ProcessKind.Spectral;
+
+    private static string[] A(params string[] a) => a;
+
+    // ---- generators ----
 
     private static ProcessDef Tone(string name, int mode, string description) => new()
     {
@@ -33,110 +74,324 @@ public static class Catalog
         Build = (_, o, v) => ("synth", new[] { "wave", mode.ToString(), o, N(v[3]), "1", N(v[0]), N(v[1]), "-a" + N(v[2]) }),
     };
 
-    public static readonly ProcessDef TransposeSpectrum = new()
-    {
-        Name = "Transpose, keep length",
-        Menu = Spectral,
-        Kind = ProcessKind.Spectral,
-        Description = "Moves the pitch without changing the length.",
-        Params = new ParamDef[] { new("Transposition", -24, 24, 7, 1, 2, "semitones") },
-        Build = (i, o, v) => ("repitch", new[] { "transpose", "3", i!, o, N(v[0]) }),
-    };
+    // ---- processes other parts of Kiln call directly ----
+
+    public static readonly ProcessDef TransposeSpectrum = D("Transpose, keep length", Spectral, Spec,
+        "Moves the pitch without changing the length.",
+        new[] { P("Transposition", -24, 24, 7, 1, 2, "semitones") },
+        (i, o, v) => ("repitch", A("transpose", "3", i!, o, N(v[0]))));
 
     /// <summary>Keeps only the marked part. Values: start, end (seconds). Driven by the marks, not a dialog.</summary>
-    public static readonly ProcessDef Trim = new()
-    {
-        Name = "Trim",
-        Menu = "",
-        Kind = ProcessKind.Wave,
-        Params = new ParamDef[] { new("Start", 0, 1e6, 0, 0.01, 3), new("End", 0, 1e6, 0, 0.01, 3) },
+    public static readonly ProcessDef Trim = D("Trim", "", Wave, "",
+        new[] { P("Start", 0, 1e6, 0, 0.01, 3), P("End", 0, 1e6, 0, 0.01, 3) },
         // sfedit cut fades each edge over 15 ms (its default), so the cut doesn't click.
-        Build = (i, o, v) => ("sfedit", new[] { "cut", "1", i!, o, N(v[0]), N(v[1]) }),
-    };
+        (i, o, v) => ("sfedit", A("cut", "1", i!, o, N(v[0]), N(v[1]))));
 
     /// <summary>Removes the marked part and closes the gap. Values: start, end (seconds).</summary>
-    public static readonly ProcessDef Remove = new()
-    {
-        Name = "Remove marked part",
-        Menu = "",
-        Kind = ProcessKind.Wave,
-        Params = new ParamDef[] { new("Start", 0, 1e6, 0, 0.01, 3), new("End", 0, 1e6, 0, 0.01, 3) },
-        Build = (i, o, v) => ("sfedit", new[] { "excise", "1", i!, o, N(v[0]), N(v[1]) }),
-    };
+    public static readonly ProcessDef Remove = D("Remove marked part", "", Wave, "",
+        new[] { P("Start", 0, 1e6, 0, 0.01, 3), P("End", 0, 1e6, 0, 0.01, 3) },
+        (i, o, v) => ("sfedit", A("excise", "1", i!, o, N(v[0]), N(v[1]))));
+
+    // The sweeping filter's gain, from CDP's rule of thumb: acuity (1/3)^n wants gain (2/3)^n.
+    private static double SweepGain(double acuity) => Math.Pow(2.0 / 3, Math.Log(acuity) / Math.Log(1.0 / 3));
 
     public static readonly IReadOnlyList<ProcessDef> All = new[]
     {
+        // ================= Generators =================
         Tone("Sine tone", 1, "A pure sine wave."),
         Tone("Square tone", 2, "A hollow, buzzy square wave."),
         Tone("Sawtooth tone", 3, "A bright sawtooth wave."),
         Tone("Ramp tone", 4, "A ramp wave, the sawtooth turned around."),
 
-        new ProcessDef
-        {
-            Name = "Reverse", Menu = Time, Kind = ProcessKind.Wave,
-            Description = "Plays the sound backwards.",
-            Build = (i, o, _) => ("modify", new[] { "radical", "1", i!, o }),
-        },
-        new ProcessDef
-        {
-            Name = "Time stretch", Menu = Time, Kind = ProcessKind.Spectral,
-            Description = "Makes the sound longer or shorter without changing its pitch.",
-            Params = new ParamDef[] { new("Stretch", 0.1, 20, 2, 0.1, 2, "times") },
-            Build = (i, o, v) => ("stretch", new[] { "time", "1", i!, o, N(v[0]) }),
-        },
-        new ProcessDef
-        {
-            Name = "Tape speed", Menu = Time, Kind = ProcessKind.Wave,
-            Description = "Changes speed and pitch together, like a tape played faster or slower.",
-            Params = new ParamDef[] { new("Transposition", -48, 48, -12, 1, 2, "semitones") },
-            Build = (i, o, v) => ("modify", new[] { "speed", "2", i!, o, N(v[0]) }),
-        },
+        // ================= Time =================
+        D("Reverse", Time, Wave, "Plays the sound backwards.", None,
+            (i, o, _) => ("modify", A("radical", "1", i!, o))),
+        D("Time stretch", Time, Spec, "Makes the sound longer or shorter without changing its pitch.",
+            new[] { P("Stretch", 0.1, 20, 2, 0.1, 2, "times") },
+            (i, o, v) => ("stretch", A("time", "1", i!, o, N(v[0])))),
+        D("Tape speed", Time, Wave, "Changes speed and pitch together, like a tape played faster or slower.",
+            new[] { P("Transposition", -48, 48, -12, 1, 2, "semitones") },
+            (i, o, v) => ("modify", A("speed", "2", i!, o, N(v[0])))),
+        D("Accelerate", Time, Wave, "Speeds up (or slows down) gradually, like a tape motor running up.",
+            new[] { P("Speed reached", 0.1, 8, 2, 0.1, 2, "times"), Seconds("Reached at", 0.1, 60, 2) },
+            (i, o, v) => ("modify", A("speed", "5", i!, o, N(v[0]), N(v[1])))),
 
-        new ProcessDef
-        {
-            Name = "Blur", Menu = Spectral, Kind = ProcessKind.Spectral,
-            Description = "Averages the spectrum over time, smearing detail into a wash.",
-            Params = new ParamDef[] { new("Blurring", 1, 500, 20, 1, 0, "windows") },
-            Build = (i, o, v) => ("blur", new[] { "blur", i!, o, N(v[0]) }),
-        },
+        // ================= Spectral =================
+        D("Blur", Spectral, Spec, "Averages the spectrum over time, smearing detail into a wash.",
+            new[] { P("Blurring", 1, 500, 20, 1, 0, "windows") },
+            (i, o, v) => ("blur", A("blur", i!, o, N(v[0])))),
         TransposeSpectrum,
+        D("Spectral chorus", Spectral, Spec, "Randomly wobbles the loudness and pitch of every partial.",
+            new[] { P("Loudness scatter", 1, 1028, 20, 1), P("Pitch scatter", 1, 4, 1.05, 0.01, 2, "ratio") },
+            (i, o, v) => ("blur", A("chorus", "5", i!, o, N(v[0]), N(v[1])))),
+        D("Drunken spectrum", Spectral, Spec, "Lurches randomly backwards and forwards through the sound's spectrum.",
+            new[] { P("Largest step", 1, 200, 10, 1, 0, "windows"), Seconds("Start at", 0, 60, 0), Seconds("Length", 0.1, 60, 4, 0.5) },
+            (i, o, v) => ("blur", A("drunk", i!, o, N(v[0]), N(v[1]), N(v[2])))),
+        D("Thin the spectrum", Spectral, Spec, "Keeps only a few randomly chosen bands in each moment: sparkly and hollow.",
+            new[] { P("Bands kept", 1, 512, 20, 1) },
+            (i, o, v) => ("blur", A("scatter", i!, o, N(v[0])))),
+        D("Spectral noise", Spectral, Spec, "Mixes noise into the spectrum itself, from a breath to a hiss.",
+            new[] { P("Noise", 0, 1, 0.3, 0.05, 2) },
+            (i, o, v) => ("blur", A("noise", i!, o, N(v[0])))),
+        D("Remove loudest partials", Spectral, Spec, "Takes out the strongest partials moment by moment, leaving the ghost.",
+            new[] { P("Partials removed", 1, 200, 5, 1) },
+            (i, o, v) => ("blur", A("suppress", i!, o, N(v[0])))),
+        D("Trace loudest partials", Spectral, Spec, "Keeps only the strongest partials: a clean, whistling outline.",
+            new[] { P("Partials kept", 1, 500, 10, 1) },
+            (i, o, v) => ("hilite", A("trace", "1", i!, o, N(v[0])))),
+        D("Accumulate", Spectral, Spec, "Each frequency rings on until something louder replaces it: a sustaining smear.",
+            new[] { P("Decay per second", 0.001, 1, 0.5, 0.05, 3), P("Glide", -4, 4, 0, 0.1, 2, "octaves per second") },
+            (i, o, v) => ("focus", A("accu", i!, o, "-d" + N(v[0]), "-g" + N(v[1])))),
+        D("Resonate in tune", Spectral, Spec, "Like Accumulate, but the ringing starts on notes of the tempered scale.",
+            new[] { P("Decay per second", 0.01, 0.9, 0.5, 0.05, 2), P("Glide", -4, 4, 0, 0.1, 2, "octaves per second") },
+            (i, o, v) => ("superaccu", A("superaccu", "2", i!, o, "-d" + N(v[0]), "-g" + N(v[1])))),
+        D("Exaggerate contour", Spectral, Spec, "Deepens the spectrum's shape: positive widens troughs, negative widens peaks.",
+            new[] { P("Exaggeration", -20, 20, 3, 0.5, 1) },
+            (i, o, v) => ("focus", A("exag", i!, o, N(v[0])))),
+        D("Step freeze", Spectral, Spec, "Freezes the spectrum at regular steps, like a stuttering film.",
+            new[] { Seconds("Step", 0.02, 4, 0.2, 0.02) },
+            (i, o, v) => ("focus", A("step", i!, o, N(v[0])))),
+        D("Fold into range", Spectral, Spec, "Moves every partial by octaves until it lies between two frequencies.",
+            new[] { Hz("Lowest", 20, 10000, 200), Hz("Highest", 40, 20000, 800) },
+            (i, o, v) => ("focus", A("fold", i!, o, N(v[0]), N(v[1])))),
+        D("Arpeggiate spectrum", Spectral, Spec, "A band sweeps up and down the spectrum, picking out partials like an arpeggio.",
+            new[] { P("Sweep shape", 1, 4, 2, 1, 0, "1 down, 2 sine, 3 saw, 4 up"), P("Sweeps per second", 0.1, 50, 4, 0.1, 1) },
+            (i, o, v) => ("hilite", A("arpeg", "1", i!, o, N(v[0]), N(v[1])))),
+        D("Shepard glissando", Spectral, Spec, "Endlessly rising (or falling) tones inside the sound's own spectral shape.",
+            new[] { P("Glide", -48, 48, 6, 1, 1, "semitones per second") },
+            (i, o, v) => ("strange", A("glis", "1", i!, o, "-p12", N(v[0])))),
+        D("Invert spectrum", Spectral, Spec, "Turns the spectrum upside down: loud partials become quiet and quiet loud.", None,
+            (i, o, _) => ("strange", A("invert", "2", i!, o))),
+        D("Stretch spectrum", Spectral, Spec, "Pulls the partials apart above a frequency, making the sound bell-like or clangorous.",
+            new[] { Hz("Stretch above", 20, 10000, 200), P("Top partial moves by", 0.25, 4, 1.5, 0.05, 2, "ratio"), P("Curve", 0.1, 4, 1, 0.1, 1) },
+            (i, o, v) => ("stretch", A("spectrum", "1", i!, o, N(v[0]), N(v[1]), N(v[2])))),
+        D("Blur the highs", Spectral, Spec, "Smears only the upper part of the spectrum, keeping the low end clear.",
+            new[] { Seconds("Blur time", 0.01, 5, 0.5, 0.05), Hz("Above", 50, 15000, 1000, 50) },
+            (i, o, v) => ("caltrain", A("caltrain", i!, o, N(v[0]), N(v[1])))),
+        D("Self-similarity", Spectral, Spec, "Replaces moments with louder moments that resemble them: the sound repeats its best bits.",
+            new[] { P("Replacements", 1, 100, 5, 1) },
+            (i, o, v) => ("selfsim", A("selfsim", i!, o, N(v[0])))),
+        D("Glisten", Spectral, Spec, "Splits the spectrum into random sets of bands and plays them in turn: glittering.",
+            new[] { P("Sets", 2, 64, 4, 1), P("Windows per set", 1, 1024, 8, 1), P("Pitch scatter", 0, 12, 0, 0.5, 1, "semitones") },
+            (i, o, v) => ("glisten", A("glisten", i!, o, N(v[0]), N(v[1]), "-p" + N(v[2])))),
 
-        new ProcessDef
-        {
-            Name = "Ring modulate", Menu = Distort, Kind = ProcessKind.Wave,
-            Description = "Multiplies the sound by a sine wave, giving metallic sidebands.",
-            Params = new ParamDef[] { new("Modulator frequency", 1, 5000, 120, 5, 0, "hertz") },
-            Build = (i, o, v) => ("modify", new[] { "radical", "5", i!, o, N(v[0]) }),
-        },
-        new ProcessDef
-        {
-            Name = "Lo-fi", Menu = Distort, Kind = ProcessKind.Wave,
-            Description = "Lowers the bit depth and sample rate.",
-            Params = new ParamDef[]
-            {
-                new("Bit depth", 1, 16, 6, 1, 0, "bits"),
-                new("Sample rate division", 1, 64, 4, 1, 0, "rounded to a power of 2"),
-            },
-            Build = (i, o, v) => ("modify", new[] { "radical", "4", i!, o, N(v[0]), N(v[1]) }),
-        },
-        new ProcessDef
-        {
-            Name = "Shred", Menu = Distort, Kind = ProcessKind.Wave,
-            Description = "Cuts the sound into chunks and shuffles them, keeping its length.",
-            Params = new ParamDef[]
-            {
-                new("Repeats", 1, 20, 3, 1, 0, "passes"),
-                // CDP's own floor is about 0.016 s; its ceiling is half the sound's length.
-                new("Chunk length", 0.02, 1, 0.1, 0.01, 2, "seconds"),
-            },
-            Build = (i, o, v) => ("modify", new[] { "radical", "2", i!, o, N(v[0]), N(v[1]) }),
-        },
-        new ProcessDef
-        {
-            Name = "Multiply wavecycles", Menu = Distort, Kind = ProcessKind.MonoWave,
-            Description = "Raises each wavecycle's frequency by a whole number, for a gritty octave-up.",
-            Params = new ParamDef[] { new("Multiplier", 2, 16, 3, 1, 0, "times") },
-            Build = (i, o, v) => ("distort", new[] { "multiply", i!, o, N(v[0]) }),
-        },
+        // ================= Distort =================
+        D("Lo-fi", Distort, Wave, "Lowers the bit depth and sample rate.",
+            new[] { P("Bit depth", 1, 16, 6, 1, 0, "bits"), P("Sample rate division", 1, 64, 4, 1, 0, "rounded to a power of 2") },
+            (i, o, v) => ("modify", A("radical", "4", i!, o, N(v[0]), N(v[1])))),
+        D("Shred", Distort, Wave, "Cuts the sound into chunks and shuffles them, keeping its length.",
+            // CDP's own floor is about 0.016 s; its ceiling is half the sound's length.
+            new[] { P("Repeats", 1, 20, 3, 1, 0, "passes"), Seconds("Chunk length", 0.02, 1, 0.1, 0.01) },
+            (i, o, v) => ("modify", A("radical", "2", i!, o, N(v[0]), N(v[1])))),
+        D("Multiply wavecycles", Distort, Mono, "Raises each wavecycle's frequency by a whole number, for a gritty octave-up.",
+            new[] { P("Multiplier", 2, 16, 3, 1, 0, "times") },
+            (i, o, v) => ("distort", A("multiply", i!, o, N(v[0])))),
+        D("Divide wavecycles", Distort, Mono, "Lowers each wavecycle by a whole number: growling sub-octaves.",
+            new[] { P("Divider", 2, 16, 2, 1, 0, "times") },
+            (i, o, v) => ("distort", A("divide", i!, o, N(v[0]), "-i"))),
+        D("Fractal", Distort, Mono, "Lays tiny copies of each wavecycle on top of itself: fizzing, crystalline grit.",
+            new[] { P("Scale division", 2, 64, 4, 1), P("Loudness of copies", 0, 2, 0.5, 0.05, 2) },
+            (i, o, v) => ("distort", A("fractal", i!, o, N(v[0]), N(v[1])))),
+        D("Average wavecycles", Distort, Mono, "Averages the wave shape over several cycles: smooth, organ-like distortion.",
+            new[] { P("Cycles averaged", 2, 100, 4, 1) },
+            (i, o, v) => ("distort", A("average", i!, o, N(v[0])))),
+        D("Square wavecycles", Distort, Mono, "Turns every wavecycle into a square wave, keeping the loudness shape.", None,
+            (i, o, _) => ("distort", A("reform", "2", i!, o))),
+        D("Triangle wavecycles", Distort, Mono, "Turns every wavecycle into a triangle wave.", None,
+            (i, o, _) => ("distort", A("reform", "4", i!, o))),
+        D("Sine wavecycles", Distort, Mono, "Turns every wavecycle into a sine: the pitch contour played by a pure tone.", None,
+            (i, o, _) => ("distort", A("reform", "7", i!, o))),
+        D("Click stream", Distort, Mono, "Turns every wavecycle into a click.", None,
+            (i, o, _) => ("distort", A("reform", "6", i!, o))),
+        D("Exaggerate wave shape", Distort, Mono, "Sharpens or softens the shape of each wavecycle.",
+            new[] { P("Exaggeration", 0.1, 20, 2, 0.1, 1) },
+            (i, o, v) => ("distort", A("reform", "8", i!, o, N(v[0])))),
+        D("Repeat wavecycles", Distort, Mono, "Repeats each group of wavecycles, stretching the sound with a buzzy stutter.",
+            new[] { P("Repeats", 2, 32, 3, 1), P("Cycles per group", 1, 64, 1, 1) },
+            (i, o, v) => ("distort", A("repeat", i!, o, N(v[0]), "-c" + N(v[1])))),
+        D("Interpolate wavecycles", Distort, Mono, "Stretches by repeating each wavecycle and morphing between them: smoother than Repeat.",
+            new[] { P("Repeats", 2, 32, 4, 1) },
+            (i, o, v) => ("distort", A("interpolate", i!, o, N(v[0])))),
+        D("Reverse wavecycles", Distort, Mono, "Reverses wavecycles in small groups, keeping the overall direction.",
+            new[] { P("Cycles per group", 1, 64, 3, 1) },
+            (i, o, v) => ("distort", A("reverse", i!, o, N(v[0])))),
+        D("Telescope", Distort, Mono, "Squashes groups of wavecycles into one, making the sound shorter and stranger.",
+            new[] { P("Cycles per group", 2, 64, 4, 1) },
+            (i, o, v) => ("distort", A("telescope", i!, o, N(v[0])))),
+        D("Omit wavecycles", Distort, Mono, "Silences some wavecycles out of every group: gappy and rough.",
+            new[] { P("Cycles silenced", 1, 63, 1, 1), P("Out of every", 2, 64, 3, 1) },
+            (i, o, v) => ("distort", A("omit", i!, o, N(v[0]), N(v[1])))),
+        D("Keep strongest wavecycles", Distort, Mono, "Keeps only the strongest wavecycle in each group: shorter and harsher.",
+            new[] { P("Group size", 2, 32, 3, 1) },
+            (i, o, v) => ("distort", A("delete", "2", i!, o, N(v[0])))),
+        D("Overload", Distort, Mono, "Clips the sound and fills the clipped parts with noise.",
+            new[] { P("Clip level", 0.01, 1, 0.3, 0.01, 2), P("Noise depth", 0, 1, 0.5, 0.05, 2) },
+            (i, o, v) => ("distort", A("overload", "1", i!, o, N(v[0]), N(v[1])))),
+        D("Shift half-cycles", Distort, Mono, "Pushes alternate half-wavecycles later in time: buzzy, broken textures.",
+            new[] { P("Group size", 1, 32, 2, 1), P("Shift by", 1, 32, 1, 1, 0, "groups") },
+            (i, o, v) => ("distshift", A("distshift", "1", i!, o, N(v[0]), N(v[1])))),
+        D("Warp", Distort, Mono, "A progressive warp of the samples that grows through the sound.",
+            new[] { P("Warp", 0.0001, 0.1, 0.01, 0.001, 4) },
+            (i, o, v) => ("distwarp", A("distwarp", "1", i!, o, N(v[0])))),
+        D("Power distortion", Distort, Mono, "Raises the samples to a power: below 1 sharpens the wave, above 1 rounds it off.",
+            new[] { P("Power", 0.01, 100, 0.5, 0.05, 2) },
+            (i, o, v) => ("quirk", A("quirk", "1", i!, o, N(v[0])))),
+        D("Scramble wavecycles", Distort, Mono, "Reassembles the sound's wavecycles in random order: a pitched, grainy jumble.",
+            new[] { Seconds("Length", 0.1, 60, 4, 0.5), P("Cycles per group", 1, 256, 1, 1), Variation },
+            (i, o, v) => ("scramble", A("scramble", "2", i!, o, N(v[0]), N(v[2] - 1), "-c" + N(v[1])))),
+        D("Wavecycles by pitch", Distort, Mono, "Reorders the wavecycles from lowest to highest pitch: a strange rising sweep.", None,
+            (i, o, _) => ("scramble", A("scramble", "4", i!, o, "1"))),
+
+        // ================= Echo and reverb =================
+        D("Delay", Echo, Wave, "Echoes with feedback: short delays ring, long ones repeat.",
+            new[] { Ms("Delay", 1, 5000, 350, 10), P("Echo level", 0, 1, 0.5, 0.05, 2), P("Feedback", 0, 0.95, 0.5, 0.05, 2), Seconds("Tail", 0, 30, 3, 0.5) },
+            (i, o, v) => ("modify", A("revecho", "1", i!, o, N(v[0]), N(v[1]), N(v[2]), N(v[3])))),
+        D("Swept delay", Echo, Wave, "A delay whose time sweeps back and forth: flanging and chorus.",
+            new[] { Ms("Delay", 1, 200, 10, 1), P("Echo level", 0, 1, 0.5, 0.05, 2), P("Feedback", 0, 0.95, 0.6, 0.05, 2),
+                    P("Sweep depth", 0, 1, 0.5, 0.05, 2), P("Sweep rate", 0.01, 20, 0.5, 0.05, 2, "hertz"), Seconds("Tail", 0, 30, 1, 0.5) },
+            (i, o, v) => ("modify", A("revecho", "2", i!, o, N(v[0]), N(v[1]), N(v[2]), N(v[3]), N(v[4]), "0", "0", N(v[5])))),
+        D("Stadium echo", Echo, Wave, "The scattered echoes of a big stadium's speakers.",
+            new[] { P("Echo spacing", 0.1, 10, 1, 0.1, 1, "times the usual"), P("Roll-off", 0.1, 5, 1, 0.1, 1), P("Echoes", 1, 1000, 100, 10) },
+            (i, o, v) => ("modify", A("revecho", "3", i!, o, "-s" + N(v[0]), "-r" + N(v[1]), "-e" + N(v[2]), "-n"))),
+        D("Room reverb", Echo, Wave, "A room or hall around the sound.",
+            new[] { P("Room size", 1, 3, 2, 1, 0, "1 small, 2 medium, 3 large"), P("Reverb amount", 0, 1, 0.5, 0.05, 2),
+                    P("Decay", 0, 0.98, 0.6, 0.02, 2), Hz("Brightness", 500, 15000, 4200, 100), Seconds("Tail", 0, 30, 3, 0.5) },
+            // rmverb's mix runs from 1 (all dry) to 0 (all reverb).
+            (i, o, v) => ("rmverb", A(i!, o, N(v[0]), "0.7", N(1 - v[1]), N(v[2]), N(v[3]), "0", N(v[4])))),
+        D("Tuned resonator", Echo, Wave, "A very short delay with feedback, tuned to a note, so the sound rings at that pitch.",
+            new[] { P("Pitch", 24, 108, 60, 1, 1, "MIDI note, 60 is middle C"), P("Resonance level", 0, 1, 0.5, 0.05, 2), P("Feedback", 0, 0.99, 0.85, 0.01, 2) },
+            (i, o, v) => ("newdelay", A("newdelay", i!, o, N(v[0]), N(v[1]), N(v[2])))),
+
+        // ================= Grain =================
+        D("Granulate", Grain, Mono, "Puts a grainy surface on the sound. Below 1 opens gaps between grains.",
+            new[] { P("Density", 0.1, 2, 1, 0.05, 2) },
+            (i, o, v) => ("modify", A("brassage", "5", i!, o, N(v[0])))),
+        D("Grain stretch", Grain, Mono, "Stretches the sound with grains, keeping its pitch: the classic granular time-stretch.",
+            new[] { P("Stretch", 0.25, 50, 4, 0.25, 2, "times") },
+            (i, o, v) => ("modify", A("brassage", "2", i!, o, N(1 / v[0])))),
+        D("Grain pitch shift", Grain, Mono, "Shifts the pitch with grains, keeping the length.",
+            new[] { P("Transposition", -24, 24, 7, 1, 2, "semitones") },
+            (i, o, v) => ("modify", A("brassage", "1", i!, o, N(v[0])))),
+        D("Grain reverb", Grain, Wave, "Overlapping, slightly detuned grains make a granular halo.",
+            new[] { P("Density", 1, 20, 4, 0.5, 1), P("Detune", -0.33, 0.33, 0.1, 0.01, 2), P("Grain level", 0, 1, 1, 0.05, 2) },
+            (i, o, v) => ("modify", A("brassage", "3", i!, o, N(v[0]), N(v[1]), N(v[2])))),
+        D("Grain scramble", Grain, Mono, "Reorders grains at random within a time window.",
+            new[] { Ms("Grain size", 5, 1000, 60, 5), Ms("Scramble window", 0, 5000, 500, 50) },
+            (i, o, v) => ("modify", A("brassage", "4", i!, o, N(v[0]), "-r" + N(v[1])))),
+        D("Brassage", Grain, Wave, "The full granular engine: speed, density, grain size, pitch and scatter together.",
+            new[] { P("Speed through the sound", 0, 4, 0.5, 0.05, 2, "times"), P("Density", 0.1, 8, 1.5, 0.1, 1), Ms("Grain size", 5, 1000, 50, 5),
+                    P("Pitch shift", -24, 24, 0, 1, 1, "semitones"), P("Scatter", 0, 1, 0.5, 0.05, 2), Ms("Search range", 0, 5000, 0, 50), Seconds("Length limit", 0, 120, 0, 1, 1) },
+            (i, o, v) => ("modify", A("brassage", "6", i!, o, N(v[0]), N(v[1]), N(v[2]), N(v[3]), "1", "0.5", "5", "5",
+                "-r" + N(v[5]), "-j" + N(v[4]), "-l" + N(v[0] == 0 && v[6] == 0 ? 10 : v[6])))),
+
+        // ================= Filter =================
+        D("Low pass", Filter, Wave, "Keeps the frequencies below the cutoff.",
+            new[] { Hz("Cutoff", 20, 20000, 1000) },
+            (i, o, v) => ("filter", A("lohi", "1", i!, o, "-60", N(v[0]), N(Math.Min(v[0] * 1.3, 22000))))),
+        D("High pass", Filter, Wave, "Keeps the frequencies above the cutoff.",
+            new[] { Hz("Cutoff", 20, 20000, 500) },
+            (i, o, v) => ("filter", A("lohi", "1", i!, o, "-60", N(v[0]), N(v[0] / 1.3)))),
+        D("Boost or cut a band", Filter, Wave, "Raises or lowers a band of frequencies around a centre.",
+            new[] { Hz("Centre", 20, 20000, 1000), Hz("Width", 10, 10000, 300), P("Gain", -60, 30, 10, 1, 0, "decibels") },
+            (i, o, v) => ("filter", A("fixed", "3", i!, o, N(v[1]), N(v[2]), N(v[0])))),
+        D("Low shelf", Filter, Wave, "Raises or lowers everything below a frequency.",
+            new[] { Hz("Frequency", 20, 20000, 200), P("Gain", -60, 30, 6, 1, 0, "decibels") },
+            (i, o, v) => ("filter", A("fixed", "1", i!, o, N(v[1]), N(v[0])))),
+        D("High shelf", Filter, Wave, "Raises or lowers everything above a frequency.",
+            new[] { Hz("Frequency", 20, 20000, 4000), P("Gain", -60, 30, 6, 1, 0, "decibels") },
+            (i, o, v) => ("filter", A("fixed", "2", i!, o, N(v[1]), N(v[0])))),
+        D("Harmonic resonator", Filter, Wave, "A bank of tight filters on a harmonic series, so the sound sings that chord.",
+            new[] { Hz("Fundamental", 20, 2000, 110, 1), P("Tightness", 1, 1000, 50, 5, 0, "Q"), Hz("Highest", 100, 16000, 8000, 100), P("Gain", 0.1, 20, 1, 0.1, 1) },
+            (i, o, v) => ("filter", A("bank", "1", i!, o, N(v[1]), N(v[3]), N(v[0]), N(v[2])))),
+        D("Sweeping band pass", Filter, Wave, "A narrow band sweeps up and down, like a slow wah.",
+            new[] { Hz("Lowest", 20, 10000, 200), Hz("Highest", 50, 20000, 4000, 50), P("Sweeps per second", 0, 50, 0.5, 0.05, 2), P("Sharpness", 0.0001, 1, 0.05, 0.01, 4, "smaller is sharper") },
+            (i, o, v) => ("filter", A("sweeping", "2", i!, o, N(v[3]), N(SweepGain(v[3])), N(v[0]), N(v[1]), N(v[2])))),
+        D("Sweeping low pass", Filter, Wave, "A low pass filter whose cutoff sweeps up and down.",
+            new[] { Hz("Lowest", 20, 10000, 200), Hz("Highest", 50, 20000, 4000, 50), P("Sweeps per second", 0, 50, 0.5, 0.05, 2), P("Sharpness", 0.0001, 1, 0.1, 0.01, 4, "smaller is sharper") },
+            (i, o, v) => ("filter", A("sweeping", "3", i!, o, N(v[3]), N(SweepGain(v[3])), N(v[0]), N(v[1]), N(v[2])))),
+        D("Sweeping notch", Filter, Wave, "A notch sweeps through the sound, carving a moving hole.",
+            new[] { Hz("Lowest", 20, 10000, 200), Hz("Highest", 50, 20000, 4000, 50), P("Sweeps per second", 0, 50, 0.5, 0.05, 2), P("Sharpness", 0.0001, 1, 0.1, 0.01, 4, "smaller is sharper") },
+            (i, o, v) => ("filter", A("sweeping", "1", i!, o, N(v[3]), "1", N(v[0]), N(v[1]), N(v[2])))),
+        D("Phasing", Filter, Wave, "Mixes the sound with a phase-shifted copy, giving a hollow comb.",
+            new[] { P("Amount", -1, 0.99, 0.6, 0.05, 2), P("Delay", 0.1, 50, 3, 0.1, 1, "milliseconds") },
+            (i, o, v) => ("filter", A("phasing", "2", i!, o, N(v[0]), N(v[1])))),
+
+        // ================= Modulate =================
+        D("Tremolo", Modulate, Wave, "Pulses the loudness up and down.",
+            new[] { P("Rate", 0.1, 100, 6, 0.5, 1, "hertz"), P("Depth", 0, 1, 0.8, 0.05, 2), P("Narrowing", 1, 20, 1, 1, 0, "1 is smooth, higher is choppier") },
+            (i, o, v) => ("tremolo", A("tremolo", "1", i!, o, N(v[0]), N(v[1]), "1", N(v[2])))),
+        D("Vibrato", Modulate, Wave, "Wobbles the pitch up and down.",
+            new[] { P("Rate", 0.1, 30, 5.5, 0.5, 1, "hertz"), P("Depth", 0, 12, 0.5, 0.1, 1, "semitones") },
+            (i, o, v) => ("modify", A("speed", "6", i!, o, N(v[0]), N(v[1])))),
+        D("Ring modulate", Modulate, Wave, "Multiplies the sound by a sine wave, giving metallic sidebands.",
+            new[] { Hz("Modulator frequency", 1, 5000, 120, 5) },
+            (i, o, v) => ("modify", A("radical", "5", i!, o, N(v[0])))),
+        D("Frequency shift", Modulate, Spec, "Moves every partial by the same number of hertz: harmonics turn inharmonic and bell-like.",
+            new[] { Hz("Shift", -5000, 5000, 100, 5) },
+            (i, o, v) => ("strange", A("shift", "1", i!, o, N(v[0])))),
+        D("Waver", Modulate, Spec, "Oscillates between the sound's harmonic self and a stretched, inharmonic one.",
+            new[] { P("Rate", 0.05, 20, 2, 0.05, 2, "hertz"), P("Stretch", 1, 4, 1.5, 0.05, 2, "ratio"), Hz("Stretch above", 20, 5000, 200) },
+            (i, o, v) => ("strange", A("waver", "1", i!, o, N(v[0]), N(v[1]), N(v[2])))),
+
+        // ================= Extend =================
+        D("Iterate", Extend, Wave, "Repeats the sound over and over, overlapping, with small random changes.",
+            new[] { Seconds("Length", 0.5, 120, 8, 0.5), Seconds("Gap between repeats", 0.01, 10, 0.3, 0.01), P("Gap randomness", 0, 1, 0.3, 0.05, 2),
+                    P("Pitch scatter", 0, 12, 1, 0.5, 1, "semitones"), P("Fade per repeat", 0, 1, 0.1, 0.05, 2), Variation },
+            (i, o, v) => ("extend", A("iterate", "1", i!, o, N(v[0]), "-d" + N(v[1]), "-r" + N(v[2]), "-p" + N(v[3]), "-f" + N(v[4]), "-s" + N(v[5])))),
+        D("Freeze a moment", Extend, Wave, "Holds one stretch of the sound, iterating it so it hangs in the air.",
+            new[] { Seconds("Length", 0.5, 120, 8, 0.5), Seconds("Freeze from", 0, 60, 0.2, 0.05), Seconds("Freeze to", 0.02, 60, 0.4, 0.05),
+                    Seconds("Gap between repeats", 0.005, 5, 0.05, 0.005, 3), P("Gap randomness", 0, 1, 0.3, 0.05, 2), P("Pitch scatter", 0, 12, 0.5, 0.5, 1, "semitones"), Variation },
+            (i, o, v) => ("extend", A("freeze", "1", i!, o, N(v[0]), N(v[3]), N(v[4]), N(v[5]), "0.2", N(v[1]), N(v[2]), "1", "-s" + N(v[6])))),
+        D("Zigzag", Extend, Wave, "Reads back and forth through the sound at random, like rocking a tape over the head.",
+            new[] { Seconds("From", 0, 60, 0, 0.1), Seconds("To", 0.05, 60, 1, 0.1), Seconds("Length", 0.5, 120, 8, 0.5), Seconds("Shortest zig", 0.01, 10, 0.1, 0.01), Variation },
+            (i, o, v) => ("extend", A("zigzag", "1", i!, o, N(v[0]), N(v[1]), N(v[2]), N(v[3]), "-r" + N(v[4])))),
+        D("Loop", Extend, Wave, "Loops a short segment, creeping forward through the sound.",
+            new[] { Seconds("Length", 0.5, 120, 8, 0.5), Seconds("Start at", 0, 60, 0, 0.1), Ms("Loop length", 10, 5000, 200, 10), Ms("Step forward", 0, 2000, 50, 5) },
+            (i, o, v) => ("extend", A("loop", "2", i!, o, N(v[0]), N(v[1]), N(v[2]), "-l" + N(v[3])))),
+        D("Drunken walk", Extend, Wave, "Splices short pieces chosen by a staggering walk around one point in the sound.",
+            new[] { Seconds("Length", 0.5, 120, 8, 0.5), Seconds("Around", 0, 60, 0.5, 0.1), Seconds("Wander width", 0.01, 30, 0.5, 0.05),
+                    Seconds("Largest step", 0.003, 5, 0.1, 0.01, 3), Seconds("Piece length", 0.04, 2, 0.08, 0.01), Variation },
+            (i, o, v) => ("extend", A("drunk", "1", i!, o, N(v[0]), N(v[1]), N(v[2]), N(v[3]), N(v[4]), "-r" + N(v[5])))),
+        D("Scramble", Extend, Wave, "Cuts random chunks and splices them end to end.",
+            new[] { Seconds("Shortest chunk", 0.02, 5, 0.05, 0.01), Seconds("Longest chunk", 0.03, 10, 0.3, 0.01), Seconds("Length", 0.5, 120, 8, 0.5), Variation },
+            (i, o, v) => ("extend", A("scramble", "1", i!, o, N(v[0]), N(v[1]), N(v[2]), "-s" + N(v[3])))),
+        D("Doublets", Extend, Wave, "Cuts the sound into segments and repeats each one: a stammer.",
+            new[] { Seconds("Segment", 0.01, 2, 0.1, 0.01), P("Repeats", 1, 20, 2, 1) },
+            (i, o, v) => ("extend", A("doublets", i!, o, N(v[0]), N(v[1])))),
+        D("Bounce", Extend, Wave, "Repeats the sound faster and quieter, like a dropped ball.",
+            new[] { P("Bounces", 2, 100, 12, 1), Seconds("First gap", 0.04, 10, 0.5, 0.05), P("Gap shrink", 0.3, 1, 0.8, 0.02, 2, "times each bounce"),
+                    P("Last bounce level", 0, 1, 0.1, 0.05, 2), P("Decay curve", 0.2, 5, 1, 0.1, 1) },
+            (i, o, v) => ("bounce", A("bounce", i!, o, N(v[0]), N(v[1]), N(v[2]), N(v[3]), N(v[4])))),
+        D("Hover", Extend, Mono, "Hovers around one point, reading tiny zigzags forward and back: a buzzing drone.",
+            new[] { P("Zigzag rate", 0.5, 1000, 8, 0.5, 1, "hertz"), Seconds("Around", 0, 60, 0.5, 0.1), P("Rate randomness", 0, 1, 0.1, 0.05, 2),
+                    P("Place randomness", 0, 1, 0.1, 0.05, 2), Seconds("Length", 0.5, 120, 6, 0.5) },
+            (i, o, v) => ("hover", A("hover", i!, o, N(v[0]), N(v[1]), N(v[2]), N(v[3]), N(Math.Min(5, 500 / v[0] * 0.9)), N(v[4])))),
+
+        // ================= Volume =================
+        D("Normalise", Volume, Wave, "Raises the level so the loudest moment is as loud as it can be.", None,
+            (i, o, _) => ("modify", A("loudness", "3", i!, o))),
+        D("Gain", Volume, Wave, "Makes the whole sound louder or quieter.",
+            new[] { P("Gain", -60, 40, 6, 1, 1, "decibels") },
+            (i, o, v) => ("modify", A("loudness", "2", i!, o, N(v[0])))),
+        D("Fade in and out", Volume, Wave, "Fades the start in and the end out.",
+            new[] { Seconds("Fade in", 0, 60, 0.5, 0.1), Seconds("Fade out", 0, 60, 0.5, 0.1) },
+            (i, o, v) => ("envel", A("dovetail", "1", i!, o, N(v[0]), N(v[1]), "1", "1"))),
+        D("Swell", Volume, Wave, "Fades in to a peak moment and out again.",
+            new[] { Seconds("Peak at", 0, 60, 1, 0.1) },
+            (i, o, v) => ("envel", A("swell", i!, o, N(v[0]), "1"))),
+        D("Emphasise attack", Volume, Wave, "Boosts the loudest moment's attack, so it hits harder.",
+            new[] { P("Boost", 1, 20, 3, 0.5, 1, "times"), Ms("Onset", 5, 1000, 10, 5), Ms("Decay", 5, 5000, 100, 10) },
+            (i, o, v) => ("envel", A("attack", "4", i!, o, N(v[0]), N(v[1]), N(v[2])))),
+        D("Gate", Volume, Mono, "Silences everything quieter than a level.",
+            new[] { P("Threshold", -96, 0, -40, 1, 0, "decibels") },
+            (i, o, v) => ("gate", A("gate", "1", i!, o, N(v[0])))),
+        D("Shorten silences", Volume, Wave, "Shortens silent stretches; above 100 the sounds either side overlap.",
+            new[] { P("Shortening", 0, 200, 50, 5, 0, "percent") },
+            (i, o, v) => ("constrict", A("constrict", i!, o, N(v[0])))),
+        D("Stereo width", Volume, Wave, "Narrows a stereo sound: 1 leaves it, 0 makes it mono, negative flips left and right. Stereo only.",
+            new[] { P("Width", -1, 1, 0.5, 0.05, 2) },
+            (i, o, v) => ("modify", A("space", "4", i!, o, N(v[0])))),
+        D("Swap left and right", Volume, Wave, "Mirrors a stereo sound. Stereo only.", None,
+            (i, o, _) => ("modify", A("space", "2", i!, o))),
     };
 }

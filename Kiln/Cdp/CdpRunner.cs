@@ -103,7 +103,7 @@ public static class CdpRunner
                 throw new CdpRangeException($"A setting was out of range: {Num(v)}, where this sound allows {Num(lo)} to {Num(hi)}.",
                     int.Parse(range.Groups[1].Value), v, lo, hi);
             }
-            throw new CdpException($"{program} failed: {Explain(text)}");
+            throw new CdpException(Sentence(Explain(text)));
         }
     }
 
@@ -113,7 +113,16 @@ public static class CdpRunner
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     // CDP's shouted prefixes, which say nothing a listener needs.
-    private static readonly Regex Shouting = new(@"\b(ERROR|INCORRECT USE|WARNING)\s*:?\s*", RegexOptions.Compiled);
+    private static readonly Regex Shouting = new(@"\b(ERROR|INCORRECT USE|WARNING|CANNOT ACHIEVE TASK|INVALID DATA)\s*:?\s*", RegexOptions.Compiled);
+
+    /// <summary>CDP's reason with a capital and a full stop, ready to speak after "Gate didn't work."</summary>
+    private static string Sentence(string s)
+    {
+        s = s.Trim();
+        if (s.Length == 0) return s;
+        s = char.ToUpperInvariant(s[0]) + s[1..];
+        return s.EndsWith('.') ? s : s + ".";
+    }
 
     public static string Num(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
