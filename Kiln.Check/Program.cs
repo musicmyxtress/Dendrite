@@ -160,6 +160,20 @@ using (var g = new Session())
         for (var i = 0; i < 4410; i++) w.WriteSample(i == 100 ? float.PositiveInfinity : i == 200 ? float.NaN : (float)(0.5 * Math.Sin(i * 0.1)));
     hp.Load(inf);
     Expect(hp.BrokenSamples == 2 && Math.Abs(hp.Peak - 0.5) < 0.01 && hp.SafetyCutDb == 0, $"broken samples are counted, not measured: {hp.BrokenSamples} broken, peak {hp.Peak:0.00}");
+
+    // distort hung forever on a Shred version full of NaN; CDP must get zeros instead.
+    var holes = Path.Combine(session.Folder, "holes.wav");
+    using (var w = new WaveFileWriter(holes, WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
+        for (var i = 0; i < 88200; i++) w.WriteSample(i / 2000 % 3 == 1 ? float.NaN : (float)(0.5 * Math.Sin(i * 0.05)));
+    var multiply = Catalog.All.First(d => d.Name == "Multiply wavecycles");
+    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    try
+    {
+        await Engine.RenderAsync(multiply, holes, new[] { 5.0 }, session.NewPath(), 44100, limit.Token);
+        Expect(true, $"wavecycles on a sound with broken samples finishes ({sw.Elapsed.TotalSeconds:0.0} s)");
+    }
+    catch (OperationCanceledException) { Expect(false, "wavecycles on a sound with broken samples hung for 30 s"); }
 }
 
 // Disk safety: with the limit lowered to 5 MB, a huge stretch is stopped with a sentence.

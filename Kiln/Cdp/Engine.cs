@@ -25,7 +25,7 @@ public static class Engine
             else
             {
                 if (input == null) throw new CdpException("Open or generate a sound first.");
-                File.Copy(input, Path.Combine(work, "in.wav"));
+                CopyForCdp(input, Path.Combine(work, "in.wav"));
 
                 if (def.Kind == ProcessKind.Wave)
                 {
@@ -138,6 +138,53 @@ public static class Engine
         }
         return ex.Message;
     }
+
+    /// <summary>
+    /// Copies the sound CDP will read, with broken float samples (NaN and
+    /// infinity) set to zero. Several CDP programs hang forever on them:
+    /// distort's wavecycle search never finds the next zero crossing, because
+    /// every comparison with NaN is false. Kiln already plays those samples as
+    /// silence, so zero is what she heard. Huge but real values pass through
+    /// untouched: they're slag, not breakage, and CDP copes with them.
+    /// Returns how many samples were zeroed.
+    /// </summary>
+    public static int CopyForCdp(string source, string dest)
+    {
+        var d = File.ReadAllBytes(source);
+        var fixedCount = 0;
+        if (d.Length >= 12 && Tag(d, 0) == "RIFF" && Tag(d, 8) == "WAVE")
+        {
+            var isFloat32 = false;
+            for (var pos = 12; pos + 8 <= d.Length;)
+            {
+                var id = Tag(d, pos);
+                var size = (int)Math.Min(BitConverter.ToUInt32(d, pos + 4), (uint)(d.Length - pos - 8));
+                var body = pos + 8;
+                if (id == "fmt " && size >= 16)
+                {
+                    var format = BitConverter.ToUInt16(d, body);
+                    var bits = BitConverter.ToUInt16(d, body + 14);
+                    if (format == 0xFFFE && size >= 26) format = BitConverter.ToUInt16(d, body + 24); // extensible: sub-format
+                    isFloat32 = format == 3 && bits == 32;
+                }
+                else if (id == "data" && isFloat32)
+                {
+                    for (var k = body; k + 4 <= body + size; k += 4)
+                    {
+                        if (float.IsFinite(BitConverter.ToSingle(d, k))) continue;
+                        d[k] = d[k + 1] = d[k + 2] = d[k + 3] = 0;
+                        fixedCount++;
+                    }
+                }
+                pos = body + size + (size & 1);
+            }
+        }
+        File.WriteAllBytes(dest, d);
+        if (fixedCount > 0) Log.Write($"zeroed {fixedCount} broken samples before CDP");
+        return fixedCount;
+    }
+
+    private static string Tag(byte[] d, int at) => System.Text.Encoding.ASCII.GetString(d, at, 4);
 
     private static int ChannelCount(string path)
     {
