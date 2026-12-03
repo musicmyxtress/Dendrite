@@ -121,13 +121,18 @@ public sealed class Player : IDisposable
 
             var output = new WasapiOut(device, AudioClientShareMode.Shared, useEventSync: true, latency: 100);
             output.Init(chain);
+            Log.Write($"play: loop={loop} file {format} -> device '{device.FriendlyName}' {mix}, chain {chain.WaveFormat}, semitones {_semitones}");
             // WasapiOut stops by itself when the source returns 0 samples.
             output.PlaybackStopped += (_, e) =>
             {
+                Log.Write($"playback stopped: finished={source.Finished} pos={source.PositionSeconds:0.00}s exception={e.Exception?.ToString() ?? "none"}");
                 if (e.Exception != null) Failed?.Invoke("Playback stopped: " + e.Exception.Message);
                 if (!loop && source.Finished) OnEnded();
             };
             output.Play();
+            // A second in, say where playback has got to: 0 means no sound reached the device.
+            _ = Task.Delay(1000).ContinueWith(_ =>
+                Log.Write($"one second in: state={output.PlaybackState} pos={source.PositionSeconds:0.00}s"));
 
             _out = output;
             _source = trackPosition ? source : null;

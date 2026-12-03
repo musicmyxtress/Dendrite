@@ -8,6 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
+    <!-- One output folder however it's built (solution = x64, project = AnyCPU), so the exe you launch is always the newest. -->
+    <AppendPlatformToOutputPath>false</AppendPlatformToOutputPath>
     <RootNamespace>Kiln</RootNamespace>
     <AssemblyName>Kiln</AssemblyName>
     <Description>An accessible, keyboard-driven front end for the Composers Desktop Project.</Description>
