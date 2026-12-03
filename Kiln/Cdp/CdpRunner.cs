@@ -55,7 +55,43 @@ public static class CdpRunner
     /// Runs program (e.g. "blur") with the given arguments in workDir.
     /// Cancelling kills the program, so a slow render stops at once.
     /// </summary>
+    /// <summary>
+    /// Runs a CDP program, trying again if it crashes. Some CDP programs
+    /// (gate, on Kiln's float files) crash now and then on the very same
+    /// input: about 1 run in 13 in testing, never twice running. A crash says
+    /// nothing, so it's told apart from a refusal by its Windows exit code.
+    /// Files the crashed run left behind are removed first, since CDP won't
+    /// write over an existing file.
+    /// </summary>
     public static async Task RunAsync(string program, IEnumerable<string> args, string workDir, CancellationToken token)
+    {
+        var argList = args.ToList();
+        for (var attempt = 1; ; attempt++)
+        {
+            var before = new HashSet<string>(Directory.EnumerateFiles(workDir), StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                await RunOnceAsync(program, argList, workDir, token);
+                return;
+            }
+            catch (CdpCrashException) when (attempt < 3)
+            {
+                Log.Write($"cdp {program} crashed, trying again ({attempt})");
+                foreach (var f in Directory.EnumerateFiles(workDir).Where(f => !before.Contains(f)))
+                    try { File.Delete(f); } catch { /* still held */ }
+            }
+        }
+    }
+
+    /// <summary>Windows' codes for a program that crashed (access violation and its kin all start 0xC).</summary>
+    private static bool IsCrash(int exitCode) => (unchecked((uint)exitCode) & 0xF0000000) == 0xC0000000;
+
+    private sealed class CdpCrashException : CdpException
+    {
+        public CdpCrashException(string message) : base(message) { }
+    }
+
+    private static async Task RunOnceAsync(string program, IEnumerable<string> args, string workDir, CancellationToken token)
     {
         var exe = Path.Combine(ProgramsFolder, program + ".exe");
         if (!File.Exists(exe))
@@ -121,7 +157,10 @@ public static class CdpRunner
                 throw new CdpRangeException($"A setting was out of range: {Num(v)}, where this sound allows {Num(lo)} to {Num(hi)}.",
                     int.Parse(range.Groups[1].Value), v, lo, hi);
             }
-            throw new CdpException(Sentence(Explain(text)));
+            var reason = Explain(text);
+            if (reason.Length == 0 && IsCrash(proc.ExitCode))
+                throw new CdpCrashException($"CDP's {program} crashed, three times running. It happens with some settings and sounds; try a small change.");
+            throw new CdpException(reason.Length > 0 ? Sentence(reason) : $"CDP's {program} stopped without saying why (exit code {proc.ExitCode}).");
         }
     }
 
@@ -178,6 +217,6 @@ public static class CdpRunner
             .Where(l => l.Length > 0)
             .Take(4)
             .ToList();
-        return lines.Count == 0 ? "it gave no reason." : string.Join(" ", lines);
+        return string.Join(" ", lines);
     }
 }

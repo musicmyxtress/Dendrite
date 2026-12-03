@@ -57,7 +57,8 @@ public sealed class Player : IDisposable
             _samples = samples;
             _format = format;
             LastPosition = 0;
-            Peak = PeakOf(samples);
+            Peak = PeakOf(samples, out var broken);
+            BrokenSamples = broken;
             _gain = SafeGain(Peak);
         }
     }
@@ -80,13 +81,25 @@ public sealed class Player : IDisposable
     /// </summary>
     private static float SafeGain(float peak) => peak > 1f ? 0.95f / peak : 1f;
 
-    private static float PeakOf(float[] samples)
+    /// <summary>How many samples of the loaded sound aren't numbers at all (NaN or infinity). They play as silence.</summary>
+    public int BrokenSamples { get; private set; }
+
+    /// <summary>
+    /// The loudest real sample. Broken ones (NaN, infinity) are left out: they
+    /// play as silence anyway, and one infinity counted here once turned a
+    /// whole Grain reverb version silent.
+    /// </summary>
+    private static float PeakOf(float[] samples) => PeakOf(samples, out _);
+
+    private static float PeakOf(float[] samples, out int broken)
     {
         var peak = 0f;
+        broken = 0;
         foreach (var s in samples)
         {
+            if (!float.IsFinite(s)) { broken++; continue; }
             var a = Math.Abs(s);
-            if (a > peak || float.IsNaN(s)) peak = float.IsNaN(s) ? float.MaxValue : a;
+            if (a > peak) peak = a;
         }
         return peak;
     }

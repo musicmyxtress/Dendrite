@@ -61,7 +61,8 @@ public sealed class MainForm : Form
         Controls.Add(menu);
 
         var file = new ToolStripMenuItem("&File");
-        file.DropDownItems.Add(Item("&Open...", Keys.Control | Keys.O, OpenFile));
+        file.DropDownItems.Add(Item("&Open from places...", Keys.Control | Keys.O, OpenFromPlaces));
+        file.DropDownItems.Add(Item("Open with the &Windows file dialog...", Keys.Control | Keys.Shift | Keys.O, OpenFile));
         file.DropDownItems.Add(Item("&Save as...", Keys.Control | Keys.S, () => SaveAs()));
         file.DropDownItems.Add(Item("Start &over from the original...", Keys.Control | Keys.Shift | Keys.Back, StartOver));
         file.DropDownItems.Add(new ToolStripSeparator());
@@ -179,6 +180,18 @@ public sealed class MainForm : Form
     private void Say(string text) => _speech.Speak(text, true);
 
     // ---------- files ----------
+
+    /// <summary>Control+O: the Places browser, where sounds play as you arrow and every place can be searched at once.</summary>
+    private void OpenFromPlaces()
+    {
+        if (Busy()) return;
+        _player.Stop();
+        Refresh();
+        using var places = new UI.PlacesForm(_speech);
+        if (places.ShowDialog(this) == DialogResult.OK && places.ChosenPath is { } path) Open(path);
+        else Say("Back to " + (_session.Current == null ? "Kiln." : _session.SourceName + "."));
+        _summary.Focus();
+    }
 
     private void OpenFile()
     {
@@ -593,11 +606,11 @@ public sealed class MainForm : Form
     /// </summary>
     private string LoudnessNote()
     {
-        if (_player.Peak == float.MaxValue)
-            return " It contains broken samples, not numbers at all; they play as silence.";
+        var broken = _player.BrokenSamples == 0 ? ""
+            : $" {_player.BrokenSamples} of its samples are broken, not numbers at all; they play as silence.";
         var db = _player.SafetyCutDb;
-        if (db <= 0) return "";
-        return $" It peaks {Num(Math.Max(1, Math.Round(db)))} decibels over full scale, so it plays that much quieter. The file is unchanged; Normalise fixes it for good.";
+        if (db <= 0) return broken;
+        return broken + $" It peaks {Num(Math.Max(1, Math.Round(db)))} decibels over full scale, so it plays that much quieter. The file is unchanged; Normalise fixes it for good.";
     }
 
     private string Seconds() => $"{Num(Math.Round(_player.Seconds, 2))} seconds";
@@ -641,7 +654,8 @@ public sealed class MainForm : Form
         "Alt+Home: reset the pitch preview",
         "Control+Enter: apply the pitch preview as a new version",
         "Escape: stop, or cancel a process that is running",
-        "Control+O: open.  Control+S: save the current version as a new file",
+        "Control+O: open from Places, where sounds play as you arrow and Control+F searches every place at once (F1 there for its keys)",
+        "Control+Shift+O: open with the Windows file dialog.  Control+S: save the current version as a new file",
         "Control+Z, Control+Y: undo and redo versions",
         "Control+Shift+Backspace: start over from the original, after a warning",
         "Control+I: say what the sound is",

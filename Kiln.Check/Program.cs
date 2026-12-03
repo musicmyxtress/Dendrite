@@ -3,6 +3,44 @@
 using Kiln.Audio;
 using Kiln.Cdp;
 using NAudio.Wave;
+using Kiln.Library;
+
+// "-- places": a read-only timing of indexing the real places (not part of the check).
+if (args.Contains("gate"))
+{
+    using var gs = new Session();
+    var gv = gs.Open(Path.Combine(Path.GetTempPath(), "kiln-check-source.wav"));
+    var gate = Catalog.All.First(d => d.Name == "Gate");
+    var said = new Dictionary<string, int>();
+    for (var i = 0; i < 40; i++)
+    {
+        try { await Engine.RenderAsync(gate, gv.Path, new[] { -40.0 }, gs.NewPath(), 44100, CancellationToken.None); said["worked"] = said.GetValueOrDefault("worked") + 1; }
+        catch (Exception ex) { said[ex.Message] = said.GetValueOrDefault(ex.Message) + 1; }
+    }
+    foreach (var (k, n) in said) Console.WriteLine($"{n} x {k}");
+    return 0;
+}
+
+if (args.Contains("places"))
+{
+    var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    var roots = new List<string> { Path.Combine(docs, "Tonic Library", "Samples") };
+    roots.AddRange(SoundFolders.Present.Select(f => f.Path));
+    roots.AddRange(new[] { Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), Path.Combine(home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.Desktop), docs });
+    roots = roots.Where(Directory.Exists).Select(r => Path.GetFullPath(r).TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    var total = System.Diagnostics.Stopwatch.StartNew();
+    foreach (var r in roots)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var ix = new SoundIndex(r, roots.Where(o => o.StartsWith(r + "\\", StringComparison.OrdinalIgnoreCase)));
+        await ix.BuildAsync();
+        var kicks = ix.Search(SoundName.ParseQuery("kick"), r).Count;
+        Console.WriteLine($"{r,-60} {ix.Count,7} sounds {sw.ElapsedMilliseconds,6} ms   kick: {kicks}");
+    }
+    Console.WriteLine($"all places: {total.ElapsedMilliseconds} ms");
+    return 0;
+}
 
 var src = Path.Combine(Path.GetTempPath(), "kiln-check-source.wav");
 var fmt = WaveFormat.CreateIeeeFloatWaveFormat(44100, 2);
@@ -117,6 +155,11 @@ using (var g = new Session())
     Expect(Math.Abs(hp.Peak - 4) < 0.01 && Math.Abs(hp.SafetyCutDb - 12.5) < 0.3, $"a 4x-hot file plays {hp.SafetyCutDb:0.0} dB down");
     hp.Load(v0.Path);
     Expect(hp.SafetyCutDb == 0, "a normal file isn't turned down");
+    var inf = Path.Combine(session.Folder, "inf.wav");
+    using (var w = new WaveFileWriter(inf, WaveFormat.CreateIeeeFloatWaveFormat(44100, 1)))
+        for (var i = 0; i < 4410; i++) w.WriteSample(i == 100 ? float.PositiveInfinity : i == 200 ? float.NaN : (float)(0.5 * Math.Sin(i * 0.1)));
+    hp.Load(inf);
+    Expect(hp.BrokenSamples == 2 && Math.Abs(hp.Peak - 0.5) < 0.01 && hp.SafetyCutDb == 0, $"broken samples are counted, not measured: {hp.BrokenSamples} broken, peak {hp.Peak:0.00}");
 }
 
 // Disk safety: with the limit lowered to 5 MB, a huge stretch is stopped with a sentence.
@@ -131,6 +174,25 @@ using (var g = new Session())
     }
     catch (CdpException ex) { Expect(ex.Message.StartsWith("Stopped: the result passed"), $"disk guard: {ex.Message}"); }
     finally { CdpRunner.MaxRunBytes = saved; }
+}
+
+// Places: a place inside another is skipped by the outer one's index, so each sound has one home.
+{
+    var root = Path.Combine(Path.GetTempPath(), "kiln-places-" + Guid.NewGuid().ToString("N")[..6]);
+    Directory.CreateDirectory(Path.Combine(root, "Kicks"));
+    Directory.CreateDirectory(Path.Combine(root, "Inner", "Snares"));
+    Directory.CreateDirectory(Path.Combine(root, "node_modules"));
+    File.Copy(src, Path.Combine(root, "Kicks", "Big_Kick_01.wav"));
+    File.Copy(src, Path.Combine(root, "Inner", "Snares", "Kick_Snare_Layer.wav"));
+    File.Copy(src, Path.Combine(root, "node_modules", "test_kick.wav"));
+    var outer = new SoundIndex(root, new[] { Path.Combine(root, "Inner") });
+    await outer.BuildAsync();
+    var inner = new SoundIndex(Path.Combine(root, "Inner"));
+    await inner.BuildAsync();
+    var q = SoundName.ParseQuery("kick");
+    Expect(outer.Search(q).Select(m => m.Sound.Name).SequenceEqual(new[] { "Big_Kick_01" }), $"outer place finds only its own kick, not the nested place's or node_modules' (got {string.Join(", ", outer.Search(q).Select(m => m.Sound.Name))})");
+    Expect(inner.Search(q).Count == 1, "the nested place finds its own");
+    Directory.Delete(root, true);
 }
 
 // Trim and remove, through CDP, on the 3-second stereo source.
