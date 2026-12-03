@@ -25,7 +25,9 @@ public sealed class Session : IDisposable
     public Session()
     {
         CleanOldSessions();
-        Folder = System.IO.Path.Combine(Root, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Environment.ProcessId);
+        // Unique even within a second: opening a sound replaces the session, and
+        // a shared name meant disposing the old one deleted the new one's files.
+        Folder = System.IO.Path.Combine(Root, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(Folder);
     }
 

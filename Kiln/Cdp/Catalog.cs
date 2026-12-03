@@ -43,6 +43,27 @@ public static class Catalog
         Build = (i, o, v) => ("repitch", new[] { "transpose", "3", i!, o, N(v[0]) }),
     };
 
+    /// <summary>Keeps only the marked part. Values: start, end (seconds). Driven by the marks, not a dialog.</summary>
+    public static readonly ProcessDef Trim = new()
+    {
+        Name = "Trim",
+        Menu = "",
+        Kind = ProcessKind.Wave,
+        Params = new ParamDef[] { new("Start", 0, 1e6, 0, 0.01, 3), new("End", 0, 1e6, 0, 0.01, 3) },
+        // sfedit cut fades each edge over 15 ms (its default), so the cut doesn't click.
+        Build = (i, o, v) => ("sfedit", new[] { "cut", "1", i!, o, N(v[0]), N(v[1]) }),
+    };
+
+    /// <summary>Removes the marked part and closes the gap. Values: start, end (seconds).</summary>
+    public static readonly ProcessDef Remove = new()
+    {
+        Name = "Remove marked part",
+        Menu = "",
+        Kind = ProcessKind.Wave,
+        Params = new ParamDef[] { new("Start", 0, 1e6, 0, 0.01, 3), new("End", 0, 1e6, 0, 0.01, 3) },
+        Build = (i, o, v) => ("sfedit", new[] { "excise", "1", i!, o, N(v[0]), N(v[1]) }),
+    };
+
     public static readonly IReadOnlyList<ProcessDef> All = new[]
     {
         Tone("Sine tone", 1, "A pure sine wave."),

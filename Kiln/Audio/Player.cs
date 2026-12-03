@@ -91,22 +91,72 @@ public sealed class Player : IDisposable
     }
 
     /// <summary>Plays the loaded sound from the start, once or round and round.</summary>
-    public void Play(bool loop) => PlayBuffer(_samples, _format, loop, trackPosition: true);
+    public void Play(bool loop) => PlayRange(0, Seconds, loop);
+
+    /// <summary>
+    /// Plays part of the loaded sound, from and to in seconds, once or looped
+    /// within that part. Position follows it, so marks can be set while it plays.
+    /// </summary>
+    public void PlayRange(double from, double to, bool loop) =>
+        PlayBuffer(_samples, _format, loop, trackPosition: true, from, to);
+
+    /// <summary>
+    /// A short listen to part of the loaded sound (after nudging a mark) that
+    /// leaves Position alone, so the next mark you set isn't moved by it.
+    /// </summary>
+    public void Preview(double from, double to) =>
+        PlayBuffer(_samples, _format, loop: false, trackPosition: false, from, to);
+
+    private double _playFrom, _playTo;
+    private bool _playLoop;
+
+    /// <summary>
+    /// Where you are in the sound, in seconds. While playing, it's the point
+    /// the speakers have actually reached, asked of the device, so it trails
+    /// the samples already handed to the output buffer just as your ear does.
+    /// When stopped, it's where the last play stopped.
+    /// </summary>
+    public double Position
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var o = _out;
+                var s = _source;
+                if (o == null || s == null) return LastPosition;
+                double played;
+                try { played = o.GetPosition() / (double)o.OutputWaveFormat.AverageBytesPerSecond; }
+                catch { return s.PositionSeconds; }
+                var len = _playTo - _playFrom;
+                if (len <= 0) return _playFrom;
+                return _playLoop ? _playFrom + played % len : Math.Min(_playFrom + played, _playTo);
+            }
+        }
+    }
 
     /// <summary>Plays some other file once (an audition), leaving the loaded sound as it is.</summary>
     public void PlayFile(string path)
     {
         var (samples, format) = Read(path);
-        PlayBuffer(samples, format, loop: false, trackPosition: false);
+        PlayBuffer(samples, format, loop: false, trackPosition: false, 0, double.MaxValue);
     }
 
-    private void PlayBuffer(float[] samples, WaveFormat format, bool loop, bool trackPosition)
+    private void PlayBuffer(float[] samples, WaveFormat format, bool loop, bool trackPosition, double from, double to)
     {
         Stop();
         lock (_gate)
         {
             if (samples.Length == 0) return;
-            var source = new Source(samples, format, loop);
+            var ch = format.Channels;
+            var frames = samples.Length / ch;
+            var fromFrame = (int)Math.Clamp(from * format.SampleRate, 0, frames);
+            var toFrame = (int)Math.Clamp(Math.Min(to * format.SampleRate, frames), fromFrame, frames);
+            if (toFrame - fromFrame < 1) return;
+            var source = new Source(samples, format, loop, fromFrame * ch, toFrame * ch);
+            _playFrom = fromFrame / (double)format.SampleRate;
+            _playTo = toFrame / (double)format.SampleRate;
+            _playLoop = loop;
             var shifter = new SmbPitchShiftingSampleProvider(source) { PitchFactor = (float)Math.Pow(2, _semitones / 12.0) };
             ISampleProvider chain = new Bypass(source, shifter, () => _semitones == 0);
 
@@ -157,7 +207,7 @@ public sealed class Player : IDisposable
         lock (_gate)
         {
             if (_source != null)
-                LastPosition = _source.Finished ? 0 : _source.PositionSeconds;
+                LastPosition = _source.Finished ? 0 : Position; // lock is re-entrant on this thread
             var o = _out;
             _out = null;
             _source = null;
@@ -179,8 +229,19 @@ public sealed class Player : IDisposable
     {
         private readonly float[] _data;
         private readonly bool _loop;
+        private readonly int _from, _to;
         private int _pos;
-        public Source(float[] data, WaveFormat format, bool loop) { _data = data; WaveFormat = format; _loop = loop; }
+
+        /// <summary>from and to index the interleaved samples, on frame boundaries.</summary>
+        public Source(float[] data, WaveFormat format, bool loop, int from, int to)
+        {
+            _data = data;
+            WaveFormat = format;
+            _loop = loop;
+            _from = from;
+            _to = to;
+            _pos = from;
+        }
         public WaveFormat WaveFormat { get; }
         public bool Finished { get; private set; }
         public double PositionSeconds => _pos / (double)WaveFormat.Channels / WaveFormat.SampleRate;
@@ -190,11 +251,11 @@ public sealed class Player : IDisposable
             var filled = 0;
             while (filled < count)
             {
-                var n = Math.Min(count - filled, _data.Length - _pos);
+                var n = Math.Min(count - filled, _to - _pos);
                 if (n <= 0)
                 {
                     if (!_loop) break;
-                    _pos = 0;
+                    _pos = _from;
                     continue;
                 }
                 // Element by element, never Array.Copy or Array.Clear: when no

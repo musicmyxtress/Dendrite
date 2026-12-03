@@ -73,7 +73,54 @@ using (var g = new Session())
     Expect(g.CurrentIsUnsaved, "a generated first sound counts as unsaved");
 }
 
+// Two sessions made in the same instant must not share (and so delete) a folder.
+{
+    var a = new Session();
+    var b = new Session();
+    var bv = b.Open(src);
+    a.Dispose();
+    Expect(a.Folder != b.Folder && File.Exists(bv.Path), "disposing one session leaves another's files alone");
+    b.Dispose();
+}
+
+// Trim and remove, through CDP, on the 3-second stereo source.
+using (var t = new Session())
+{
+    var o = t.Open(src);
+    var trimmed = t.NewPath();
+    await Engine.RenderAsync(Catalog.Trim, o.Path, new[] { 0.5, 1.5 }, trimmed, 44100, CancellationToken.None);
+    var trimSecs = Secs(trimmed);
+    Expect(Math.Abs(trimSecs - 1.0) < 0.02, $"trim 0.5 to 1.5 leaves 1 second (got {trimSecs:0.000})");
+    var removed = t.NewPath();
+    await Engine.RenderAsync(Catalog.Remove, o.Path, new[] { 0.5, 1.5 }, removed, 44100, CancellationToken.None);
+    var remSecs = Secs(removed);
+    Expect(Math.Abs(remSecs - 2.0) < 0.05, $"removing 0.5 to 1.5 leaves 2 seconds (got {remSecs:0.000})");
+}
+
+// Ranged playback: Position (from the device) stays inside the range, and
+// stopping keeps it for the next mark. Needs a working output device.
+{
+    var rp = new Player();
+    rp.Load(src);
+    rp.PlayRange(1.0, 2.0, loop: true);
+    Thread.Sleep(1500); // past one lap, so the loop has wrapped
+    var pos = rp.Position;
+    rp.Stop();
+    Expect(pos >= 1.0 && pos <= 2.0, $"looping 1 to 2 s, position stays inside (got {pos:0.000})");
+    Expect(Math.Abs(rp.LastPosition - pos) < 0.1, $"stop keeps the position (got {rp.LastPosition:0.000})");
+    rp.Preview(0.2, 0.4);
+    Thread.Sleep(300);
+    rp.Stop();
+    Expect(Math.Abs(rp.LastPosition - pos) < 0.1, "a nudge preview leaves the position alone");
+}
+
 Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILED");
+
+static double Secs(string path)
+{
+    using var r = new AudioFileReader(path);
+    return r.TotalTime.TotalSeconds;
+}
 return failures;
 
 static string Info(string path)

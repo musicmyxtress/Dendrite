@@ -25,6 +25,12 @@ public sealed class MainForm : Form
     private string? _lastFolder;
     private bool _inMenu;
 
+    // Trim marks, in seconds. Either may be unset: a missing start means the
+    // beginning, a missing end means the end. Arrows nudge whichever was set last.
+    private double? _markStart, _markEnd;
+    private bool _lastMarkIsStart = true;
+    private const double SnippetSeconds = 0.6;
+
     public MainForm(SpeechManager speech, string? openAtStart)
     {
         _speech = speech;
@@ -62,6 +68,15 @@ public sealed class MainForm : Form
         _undo = Item("&Undo", Keys.Control | Keys.Z, Undo);
         _redo = Item("&Redo", Keys.Control | Keys.Y, Redo);
         edit.DropDownItems.AddRange(new ToolStripItem[] { _undo, _redo });
+        edit.DropDownItems.Add(new ToolStripSeparator());
+        edit.DropDownItems.Add(Item("Mark &start here", "[", () => SetMark(true)));
+        edit.DropDownItems.Add(Item("Mark &end here", "]", () => SetMark(false)));
+        edit.DropDownItems.Add(Item("Nudge the last mark earlier", "Left (Shift: 100 ms)", () => NudgeMark(-0.01)));
+        edit.DropDownItems.Add(Item("Nudge the last mark later", "Right (Shift: 100 ms)", () => NudgeMark(0.01)));
+        edit.DropDownItems.Add(Item("Play the &marked part", "Ctrl+Space", () => PlayMarked(false)));
+        edit.DropDownItems.Add(Item("&Trim to the marks", Keys.Control | Keys.T, TrimToMarks));
+        edit.DropDownItems.Add(Item("Re&move the marked part", "Delete", RemoveMarked));
+        edit.DropDownItems.Add(Item("&Clear the marks", "Backslash", () => ClearMarks(speak: true)));
         edit.DropDownItems.Add(new ToolStripSeparator());
         edit.DropDownItems.Add(Item("Sound &information", Keys.Control | Keys.I, SpeakInfo));
 
@@ -135,6 +150,25 @@ public sealed class MainForm : Form
             case Keys.Alt | Keys.Home: SetPitch(0); return true;
             case Keys.Control | Keys.Enter: ApplyPitch(); return true;
             case Keys.Escape: StopOrCancel(); return true;
+            case Keys.OemOpenBrackets: SetMark(true); return true;
+            case Keys.OemCloseBrackets: SetMark(false); return true;
+            case Keys.Control | Keys.Space: PlayMarked(false); return true;
+            case Keys.Delete: RemoveMarked(); return true;
+            case Keys.OemPipe:          // backslash on US keyboards
+            case Keys.OemBackslash:     // the extra key by Left Shift on UK/European ones
+                ClearMarks(speak: true); return true;
+        }
+        // Arrows nudge a mark only when there is one; otherwise they stay the
+        // summary's, for reading it line by line.
+        if (HasMarks)
+        {
+            switch (keyData)
+            {
+                case Keys.Left: NudgeMark(-0.01); return true;
+                case Keys.Right: NudgeMark(0.01); return true;
+                case Keys.Shift | Keys.Left: NudgeMark(-0.1); return true;
+                case Keys.Shift | Keys.Right: NudgeMark(0.1); return true;
+            }
         }
         return base.ProcessCmdKey(ref msg, keyData);
     }
@@ -168,7 +202,8 @@ public sealed class MainForm : Form
             _session.Dispose();
             _session = fresh;
             _lastFolder = Path.GetDirectoryName(path);
-            Say($"{_session.SourceName}. {Describe()}");
+            var marks = ClearMarks(speak: false);
+            Say($"{_session.SourceName}. {Describe()}{marks}");
         }
         catch (Exception ex)
         {
@@ -219,7 +254,8 @@ public sealed class MainForm : Form
         _player.Semitones = 0;
         _session.StartOver();
         _player.Load(_session.Current.Path);
-        Say($"Started over. {count} version{(count == 1 ? "" : "s")} cleared. Back to the original, {Seconds()}.");
+        var marks = ClearMarks(speak: false);
+        Say($"Started over. {count} version{(count == 1 ? "" : "s")} cleared. Back to the original, {Seconds()}.{marks}");
         Refresh();
     }
 
@@ -270,14 +306,148 @@ public sealed class MainForm : Form
             var wasLooping = _player.IsLooping;
             _player.Stop();
             // Shift+Space while playing once switches to looping rather than stopping.
-            if (loop && !wasLooping) { _player.Play(true); Say("Loop"); }
+            if (loop && !wasLooping) StartLoop();
+        }
+        else if (loop) StartLoop();
+        else _player.Play(false);
+    }
+
+    /// <summary>Loops the marked part when there are marks, the whole sound otherwise.</summary>
+    private void StartLoop()
+    {
+        if (HasMarks)
+        {
+            var (s, e) = MarkedRange();
+            _player.PlayRange(s, e, true);
+            Say("Loop marked part");
         }
         else
         {
-            _player.Play(loop);
-            if (loop) Say("Loop");
+            _player.Play(true);
+            Say("Loop");
         }
         Refresh();
+    }
+
+    // ---------- trim marks ----------
+
+    private bool HasMarks => _markStart != null || _markEnd != null;
+
+    /// <summary>The marked stretch, with a missing start or end filled in as the sound's edges.</summary>
+    private (double Start, double End) MarkedRange() => (_markStart ?? 0, _markEnd ?? _player.Seconds);
+
+    /// <summary>
+    /// Sets a mark where you are: mid-play, the point the speakers have
+    /// reached; stopped, where you stopped. If the end lands before the start,
+    /// the two swap and Kiln says so, rather than leaving an empty stretch.
+    /// </summary>
+    private void SetMark(bool start)
+    {
+        if (_session.Current == null) { Say("No sound yet."); return; }
+        var at = Math.Round(_player.Position, 3);
+        if (start) _markStart = at; else _markEnd = at;
+        _lastMarkIsStart = start;
+
+        var swapped = "";
+        if (_markStart is { } s && _markEnd is { } e && e <= s)
+        {
+            (_markStart, _markEnd) = (e, s);
+            _lastMarkIsStart = !start;
+            swapped = " That was before the other mark, so they swapped.";
+        }
+        Say($"{(start ? "Start" : "End")} {Num(at)}.{swapped}{MarkedLength()}");
+        Refresh();
+    }
+
+    private string MarkedLength()
+    {
+        if (_markStart == null || _markEnd == null) return "";
+        var (s, e) = MarkedRange();
+        return $" Marked {Num(e - s)} seconds.";
+    }
+
+    /// <summary>
+    /// Moves the last mark set by delta seconds, never past the other mark or
+    /// the sound's edges, and plays a snippet so you hear where it now falls:
+    /// from the start mark onward, or leading up to the end mark.
+    /// </summary>
+    private void NudgeMark(double delta)
+    {
+        if (!HasMarks) { Say("No marks. Left bracket marks the start, right bracket the end."); return; }
+        // If only one mark exists, nudge that one whatever was set last.
+        var isStart = _markStart != null && (_lastMarkIsStart || _markEnd == null);
+        var len = _player.Seconds;
+        double at;
+        if (isStart)
+        {
+            var limit = (_markEnd ?? len) - 0.01;
+            at = Math.Round(Math.Clamp(_markStart!.Value + delta, 0, limit), 3);
+            _markStart = at;
+            _player.Preview(at, Math.Min(at + SnippetSeconds, _markEnd ?? len));
+        }
+        else
+        {
+            var limit = (_markStart ?? 0) + 0.01;
+            at = Math.Round(Math.Clamp(_markEnd!.Value + delta, limit, len), 3);
+            _markEnd = at;
+            _player.Preview(Math.Max(at - SnippetSeconds, _markStart ?? 0), at);
+        }
+        Say(Num(at));
+        Refresh();
+    }
+
+    private void PlayMarked(bool loop)
+    {
+        if (_session.Current == null) { Say("No sound yet."); return; }
+        if (!HasMarks) { Say("No marks. Left bracket marks the start, right bracket the end."); return; }
+        var (s, e) = MarkedRange();
+        try { _player.PlayRange(s, e, loop); } catch (Exception ex) { Say("Can't play: " + ex.Message); }
+        Refresh();
+    }
+
+    private void TrimToMarks()
+    {
+        if (Busy()) return;
+        if (_session.Current == null) { Say("No sound yet."); return; }
+        if (!HasMarks) { Say("Set marks first. Left bracket marks the start, right bracket the end."); return; }
+        var (s, e) = MarkedRange();
+        if (s <= 0.0005 && e >= _player.Seconds - 0.0005) { Say("The marks cover the whole sound, so there's nothing to trim."); return; }
+        _ = Render(Catalog.Trim, new[] { s, e }, $"trimmed to {Num(s)} to {Num(e)} seconds");
+    }
+
+    private void RemoveMarked()
+    {
+        if (Busy()) return;
+        if (_session.Current == null) { Say("No sound yet."); return; }
+        if (!HasMarks) { Say("Set marks first. Left bracket marks the start, right bracket the end."); return; }
+        var (s, e) = MarkedRange();
+        if (s <= 0.0005 && e >= _player.Seconds - 0.0005) { Say("The marks cover the whole sound. Removing it would leave nothing."); return; }
+        _ = Render(Catalog.Remove, new[] { s, e }, $"removed {Num(s)} to {Num(e)} seconds");
+    }
+
+    /// <summary>
+    /// Forgets the marks. Returns a sentence to add to whatever is being said
+    /// when they existed, so dropping them is never silent.
+    /// </summary>
+    private string ClearMarks(bool speak)
+    {
+        if (!HasMarks)
+        {
+            if (speak) Say("No marks to clear.");
+            return "";
+        }
+        _markStart = _markEnd = null;
+        if (speak) Say("Marks cleared.");
+        Refresh();
+        return " Marks cleared.";
+    }
+
+    private string MarksWords()
+    {
+        if (!HasMarks) return "No marks";
+        var s = _markStart is { } a ? $"start {Num(a)}" : "start at the beginning";
+        var e = _markEnd is { } b ? $"end {Num(b)}" : "end at the end";
+        return $"Marks: {s}, {e}.{MarkedLength()}";
     }
 
     private void StopOrCancel()
@@ -354,7 +524,9 @@ public sealed class MainForm : Form
             _player.Load(v.Path);
             after?.Invoke();
             var lost = dropped > 0 ? $" The {dropped} undone version{(dropped == 1 ? " was" : "s were")} dropped." : "";
-            Say($"{def.Name} done. Version {v.Number}, {Seconds()}.{lost}");
+            // The marks were times in the old sound; in the new one they'd point at the wrong place.
+            var marks = ClearMarks(speak: false);
+            Say($"{def.Name} done. Version {v.Number}, {Seconds()}.{lost}{marks}");
             _player.Play(false);
         }
         catch (OperationCanceledException) { /* said when Escape was pressed */ }
@@ -398,13 +570,14 @@ public sealed class MainForm : Form
         if (v == null) { Say(none); return; }
         _player.Stop();
         _player.Load(v.Path);
-        Say($"{verb}. Version {v.Number}, {v.Description}. {Seconds()}.");
+        var marks = ClearMarks(speak: false);
+        Say($"{verb}. Version {v.Number}, {v.Description}. {Seconds()}.{marks}");
         Refresh();
     }
 
     // ---------- speaking and showing the state ----------
 
-    private void SpeakInfo() => Say(_session.Current == null ? "No sound yet." : $"{_session.SourceName}. {Describe()}");
+    private void SpeakInfo() => Say(_session.Current == null ? "No sound yet." : $"{_session.SourceName}. {Describe()} {MarksWords()}");
 
     private string Seconds() => $"{Num(Math.Round(_player.Seconds, 2))} seconds";
 
@@ -434,6 +607,7 @@ public sealed class MainForm : Form
                 $"{_session.SourceName}",
                 Describe(),
                 PitchWords(_player.Semitones) + " (preview)",
+                MarksWords(),
                 state);
         }
         base.Refresh();
@@ -450,6 +624,11 @@ public sealed class MainForm : Form
         "Control+Z, Control+Y: undo and redo versions",
         "Control+Shift+Backspace: start over from the original, after a warning",
         "Control+I: say what the sound is",
+        "",
+        "Trimming: while it plays, [ marks the start and ] the end, where you hear them.",
+        "Left and Right nudge the last mark 10 ms (Shift: 100 ms) and play a snippet.",
+        "Control+Space plays the marked part; Shift+Space loops it.",
+        "Control+T trims to the marks. Delete removes the marked part. Backslash clears the marks.",
         "Alt+G, Alt+T, Alt+S, Alt+D: generators, time, spectral and distort menus",
         "",
         "In a process's settings: arrow a value and it auditions a few seconds",
