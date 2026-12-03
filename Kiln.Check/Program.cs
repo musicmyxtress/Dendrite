@@ -63,7 +63,10 @@ foreach (var def in Catalog.All)
     try
     {
         await Engine.RenderAsync(def, v0.Path, values, outPath, 44100, CancellationToken.None);
-        Console.WriteLine($"OK   {def.Name,-24} {sw.ElapsedMilliseconds,5} ms  {Info(outPath)}");
+        var heard = new Player();
+        heard.Load(outPath);
+        if (heard.Peak < 0.001) { failures++; Console.WriteLine($"FAIL {def.Name,-24} buried: peak {heard.Peak:0.000000}, {Info(outPath)}"); }
+        else Console.WriteLine($"OK   {def.Name,-24} {sw.ElapsedMilliseconds,5} ms  {Info(outPath)}");
     }
     catch (CdpException ex) when (def.Name == "Gate" && ex.Message.Contains("gateable"))
     {
@@ -174,6 +177,22 @@ using (var g = new Session())
         Expect(true, $"wavecycles on a sound with broken samples finishes ({sw.Elapsed.TotalSeconds:0.0} s)");
     }
     catch (OperationCanceledException) { Expect(false, "wavecycles on a sound with broken samples hung for 30 s"); }
+
+    // Stadium echo came out ~65 dB down on a sound that swells up from near silence
+    // (CDP's -n normaliser divides the wrong way). It must stay audible.
+    var swell = Path.Combine(session.Folder, "swell.wav");
+    using (var w = new WaveFileWriter(swell, WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
+        for (var i = 0; i < 44100 * 4; i++)
+        {
+            var env = Math.Pow(10, -6 + 6.0 * i / (44100 * 4)); // -120 dB up to full scale
+            var s = (float)(env * Math.Sin(i * 0.05));
+            w.WriteSample(s); w.WriteSample(s);
+        }
+    var stadium = Catalog.All.First(d => d.Name == "Stadium echo");
+    var echoed = session.NewPath();
+    await Engine.RenderAsync(stadium, swell, stadium.Params.Select(q => q.Default).ToArray(), echoed, 44100, CancellationToken.None);
+    hp.Load(echoed);
+    Expect(hp.Peak > 0.1, $"stadium echo on a swelling sound stays audible: peak {hp.Peak:0.0000}");
 }
 
 // Disk safety: with the limit lowered to 5 MB, a huge stretch is stopped with a sentence.

@@ -297,7 +297,7 @@ public static class Catalog
             (i, o, v) => ("modify", A("revecho", "2", i!, o, N(v[0]), N(v[1]), N(v[2]), N(v[3]), N(v[4]), "0", "0", N(v[5])))),
         D("Stadium echo", Echo, Wave, "The scattered echoes of a big stadium's speakers.",
             new[] { P("Echo spacing", 0.001, 1000, 1, 0.1, 3, "times the usual"), P("Roll-off", 0.001, 1000, 1, 0.1, 3), P("Echoes", 1, 1000, 100, 10) },
-            (i, o, v) => ("modify", A("revecho", "3", i!, o, "-s" + N(v[0]), "-r" + N(v[1]), "-e" + N(v[2]), "-n"))),
+            (i, o, v) => ("modify", A("revecho", "3", i!, o, "-s" + N(v[0]), "-r" + N(v[1]), "-e" + N(v[2])))), // no -n: CDP's normaliser divides the wrong way and buries the result ~65 dB down
         D("Room reverb", Echo, Wave, "A room or hall around the sound.",
             new[] { P("Room size", 1, 3, 2, 1, 0, "1 small, 2 medium, 3 large"), P("Reverb amount", 0, 1, 0.5, 0.05, 2),
                     P("Decay", 0, 1, 0.6, 0.02, 2), Hz("Brightness", 0, 24000, 4200, 100), Seconds("Tail", 0, 600, 3, 0.5) },
