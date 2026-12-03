@@ -31,6 +31,7 @@ public static class Engine
                 {
                     var (prog, args) = def.Build("in.wav", "out.wav", values);
                     await CdpRunner.RunAsync(prog, args, work, token);
+                    await GatherSeriesAsync("out.wav", work, token);
                 }
                 else
                 {
@@ -75,6 +76,7 @@ public static class Engine
         {
             var (prog, args) = def.Build(inWav, outWav, values);
             await CdpRunner.RunAsync(prog, args, work, token);
+            await GatherSeriesAsync(outWav, work, token);
             return;
         }
 
@@ -84,6 +86,28 @@ public static class Engine
         var (p, pargs) = def.Build(a, b, values);
         await CdpRunner.RunAsync(p, pargs, work, token);
         await CdpRunner.RunAsync("pvoc", new[] { "synth", b, outWav }, work, token);
+    }
+
+    /// <summary>
+    /// A few CDP programs (cantor, for one) write a numbered series instead of
+    /// the file they were asked for: out0.wav, out1.wav and on. Their help
+    /// doesn't say so. When that happens, join the series in number order into
+    /// the expected name, so to the rest of Kiln it's one sound like any other.
+    /// </summary>
+    private static async Task GatherSeriesAsync(string outWav, string work, CancellationToken token)
+    {
+        if (File.Exists(Path.Combine(work, outWav))) return;
+        var stem = Path.GetFileNameWithoutExtension(outWav);
+        var series = Directory.EnumerateFiles(work, stem + "*.wav")
+            .Select(Path.GetFileName)
+            .Select(n => (Name: n!, Digits: Path.GetFileNameWithoutExtension(n)![stem.Length..]))
+            .Where(x => x.Digits.Length > 0 && x.Digits.All(char.IsDigit))
+            .OrderBy(x => int.Parse(x.Digits))
+            .Select(x => x.Name)
+            .ToList();
+        if (series.Count == 0) return;
+        if (series.Count == 1) { File.Move(Path.Combine(work, series[0]), Path.Combine(work, outWav)); return; }
+        await CdpRunner.RunAsync("sfedit", new[] { "join" }.Concat(series).Append(outWav), work, token);
     }
 
     /// <summary>

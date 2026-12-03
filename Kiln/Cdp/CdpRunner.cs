@@ -79,15 +79,33 @@ public static class CdpRunner
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
 
+        // Disk safety: a setting like a 100000-times stretch can ask CDP for
+        // hours of audio. Watch the run's folder and stop CDP once it passes
+        // the limit, rather than let it fill the disk.
+        using var tooBig = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var over = new System.Runtime.CompilerServices.StrongBox<bool>();
+        var watch = WatchSizeAsync(workDir, tooBig, over);
         try
         {
-            await proc.WaitForExitAsync(token);
+            await proc.WaitForExitAsync(tooBig.Token);
         }
         catch (OperationCanceledException)
         {
             try { proc.Kill(entireProcessTree: true); } catch { /* already gone */ }
+            if (!token.IsCancellationRequested && over.Value)
+                throw new CdpException($"Stopped: the result passed {Size(MaxRunBytes)}, about {MinutesOfStereo(MaxRunBytes)} minutes of stereo sound. Try a smaller setting.");
             throw;
         }
+        finally
+        {
+            tooBig.Cancel();
+            try { await watch; } catch { /* cancelled */ }
+        }
+
+        // The async wait returns when the program exits, which can be before
+        // its last lines of output have been read: a failing program's reason
+        // is often exactly that last line. The plain wait drains the output.
+        proc.WaitForExit();
 
         if (proc.ExitCode != 0)
         {
@@ -104,6 +122,30 @@ public static class CdpRunner
                     int.Parse(range.Groups[1].Value), v, lo, hi);
             }
             throw new CdpException(Sentence(Explain(text)));
+        }
+    }
+
+    /// <summary>The most disk one CDP run may use before Kiln stops it.</summary>
+    public static long MaxRunBytes { get; set; } = 2_000_000_000;
+
+    private static string MinutesOfStereo(long bytes) => Num(Math.Round(bytes / (48000.0 * 2 * 4 * 60), bytes < 100_000_000 ? 1 : 0));
+
+    private static string Size(long bytes) => bytes >= 1_000_000_000 ? $"{Num(bytes / 1e9)} gigabytes" : $"{Num(bytes / 1e6)} megabytes";
+
+    private static async Task WatchSizeAsync(string dir, CancellationTokenSource stop, System.Runtime.CompilerServices.StrongBox<bool> over)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            await Task.Delay(500, stop.Token).ConfigureAwait(false);
+            long total = 0;
+            try { foreach (var f in new DirectoryInfo(dir).EnumerateFiles()) total += f.Length; }
+            catch { continue; }
+            if (total > MaxRunBytes)
+            {
+                over.Value = true;
+                stop.Cancel();
+                return;
+            }
         }
     }
 

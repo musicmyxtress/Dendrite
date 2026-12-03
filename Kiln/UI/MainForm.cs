@@ -203,7 +203,7 @@ public sealed class MainForm : Form
             _session = fresh;
             _lastFolder = Path.GetDirectoryName(path);
             var marks = ClearMarks(speak: false);
-            Say($"{_session.SourceName}. {Describe()}{marks}");
+            Say($"{_session.SourceName}. {Describe()}{marks}{LoudnessNote()}");
         }
         catch (Exception ex)
         {
@@ -255,7 +255,7 @@ public sealed class MainForm : Form
         _session.StartOver();
         _player.Load(_session.Current.Path);
         var marks = ClearMarks(speak: false);
-        Say($"Started over. {count} version{(count == 1 ? "" : "s")} cleared. Back to the original, {Seconds()}.{marks}");
+        Say($"Started over. {count} version{(count == 1 ? "" : "s")} cleared. Back to the original, {Seconds()}.{marks}{LoudnessNote()}");
         Refresh();
     }
 
@@ -526,7 +526,7 @@ public sealed class MainForm : Form
             var lost = dropped > 0 ? $" The {dropped} undone version{(dropped == 1 ? " was" : "s were")} dropped." : "";
             // The marks were times in the old sound; in the new one they'd point at the wrong place.
             var marks = ClearMarks(speak: false);
-            Say($"{def.Name} done. Version {v.Number}, {Seconds()}.{lost}{marks}");
+            Say($"{def.Name} done. Version {v.Number}, {Seconds()}.{lost}{marks}{LoudnessNote()}");
             _player.Play(false);
         }
         catch (OperationCanceledException) { /* said when Escape was pressed */ }
@@ -576,13 +576,26 @@ public sealed class MainForm : Form
         _player.Stop();
         _player.Load(v.Path);
         var marks = ClearMarks(speak: false);
-        Say($"{verb}. Version {v.Number}, {v.Description}. {Seconds()}.{marks}");
+        Say($"{verb}. Version {v.Number}, {v.Description}. {Seconds()}.{marks}{LoudnessNote()}");
         Refresh();
     }
 
     // ---------- speaking and showing the state ----------
 
     private void SpeakInfo() => Say(_session.Current == null ? "No sound yet." : $"{_session.SourceName}. {Describe()} {MarksWords()}");
+
+    /// <summary>
+    /// Said after loading a version that would be too loud to play as it is.
+    /// Playback is turned down by exactly the overshoot; the file is untouched.
+    /// </summary>
+    private string LoudnessNote()
+    {
+        if (_player.Peak == float.MaxValue)
+            return " It contains broken samples, not numbers at all; they play as silence.";
+        var db = _player.SafetyCutDb;
+        if (db <= 0) return "";
+        return $" It peaks {Num(Math.Max(1, Math.Round(db)))} decibels over full scale, so it plays that much quieter. The file is unchanged; Normalise fixes it for good.";
+    }
 
     private string Seconds() => $"{Num(Math.Round(_player.Seconds, 2))} seconds";
 

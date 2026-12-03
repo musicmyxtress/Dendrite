@@ -57,7 +57,38 @@ public sealed class Player : IDisposable
             _samples = samples;
             _format = format;
             LastPosition = 0;
+            Peak = PeakOf(samples);
+            _gain = SafeGain(Peak);
         }
+    }
+
+    /// <summary>
+    /// The loaded sound's loudest sample. CDP writes float files, which can go
+    /// far past full scale (1.0): a resonator at full feedback easily does.
+    /// </summary>
+    public float Peak { get; private set; }
+
+    /// <summary>How far the loaded sound is turned down for playback, in decibels; 0 when it's safe as it is.</summary>
+    public double SafetyCutDb => _gain >= 1 ? 0 : -20 * Math.Log10(_gain);
+
+    private float _gain = 1;
+
+    /// <summary>
+    /// Ear protection, not taste: anything peaking over full scale plays with
+    /// its peak brought down to just under it. The file is never changed, so
+    /// the slag stays slag; only what reaches your ears is limited.
+    /// </summary>
+    private static float SafeGain(float peak) => peak > 1f ? 0.95f / peak : 1f;
+
+    private static float PeakOf(float[] samples)
+    {
+        var peak = 0f;
+        foreach (var s in samples)
+        {
+            var a = Math.Abs(s);
+            if (a > peak || float.IsNaN(s)) peak = float.IsNaN(s) ? float.MaxValue : a;
+        }
+        return peak;
     }
 
     public static (float[] Samples, WaveFormat Format) Read(string path)
@@ -98,14 +129,14 @@ public sealed class Player : IDisposable
     /// within that part. Position follows it, so marks can be set while it plays.
     /// </summary>
     public void PlayRange(double from, double to, bool loop) =>
-        PlayBuffer(_samples, _format, loop, trackPosition: true, from, to);
+        PlayBuffer(_samples, _format, loop, trackPosition: true, from, to, _gain);
 
     /// <summary>
     /// A short listen to part of the loaded sound (after nudging a mark) that
     /// leaves Position alone, so the next mark you set isn't moved by it.
     /// </summary>
     public void Preview(double from, double to) =>
-        PlayBuffer(_samples, _format, loop: false, trackPosition: false, from, to);
+        PlayBuffer(_samples, _format, loop: false, trackPosition: false, from, to, _gain);
 
     private double _playFrom, _playTo;
     private bool _playLoop;
@@ -139,10 +170,10 @@ public sealed class Player : IDisposable
     public void PlayFile(string path)
     {
         var (samples, format) = Read(path);
-        PlayBuffer(samples, format, loop: false, trackPosition: false, 0, double.MaxValue);
+        PlayBuffer(samples, format, loop: false, trackPosition: false, 0, double.MaxValue, SafeGain(PeakOf(samples)));
     }
 
-    private void PlayBuffer(float[] samples, WaveFormat format, bool loop, bool trackPosition, double from, double to)
+    private void PlayBuffer(float[] samples, WaveFormat format, bool loop, bool trackPosition, double from, double to, float gain)
     {
         Stop();
         lock (_gate)
@@ -153,7 +184,7 @@ public sealed class Player : IDisposable
             var fromFrame = (int)Math.Clamp(from * format.SampleRate, 0, frames);
             var toFrame = (int)Math.Clamp(Math.Min(to * format.SampleRate, frames), fromFrame, frames);
             if (toFrame - fromFrame < 1) return;
-            var source = new Source(samples, format, loop, fromFrame * ch, toFrame * ch);
+            var source = new Source(samples, format, loop, fromFrame * ch, toFrame * ch, gain);
             _playFrom = fromFrame / (double)format.SampleRate;
             _playTo = toFrame / (double)format.SampleRate;
             _playLoop = loop;
@@ -230,11 +261,13 @@ public sealed class Player : IDisposable
         private readonly float[] _data;
         private readonly bool _loop;
         private readonly int _from, _to;
+        private readonly float _gain;
         private int _pos;
 
         /// <summary>from and to index the interleaved samples, on frame boundaries.</summary>
-        public Source(float[] data, WaveFormat format, bool loop, int from, int to)
+        public Source(float[] data, WaveFormat format, bool loop, int from, int to, float gain)
         {
+            _gain = gain;
             _data = data;
             WaveFormat = format;
             _loop = loop;
@@ -263,7 +296,12 @@ public sealed class Player : IDisposable
                 // NAudio's WaveBuffer, a byte[] posing as a float[]. Bulk array
                 // calls see the byte[] and throw (Copy) or clear a quarter of
                 // the samples (Clear); indexing goes through the float view.
-                for (var i = 0; i < n; i++) buffer[offset + filled + i] = _data[_pos + i];
+                for (var i = 0; i < n; i++)
+                {
+                    // Safety gain, then a hard ceiling: NaN or infinity from a blown-up process becomes silence, never a blast.
+                    var s = _data[_pos + i] * _gain;
+                    buffer[offset + filled + i] = float.IsFinite(s) ? Math.Clamp(s, -1f, 1f) : 0f;
+                }
                 _pos += n;
                 filled += n;
             }

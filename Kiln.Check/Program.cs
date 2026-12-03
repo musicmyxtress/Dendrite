@@ -107,6 +107,32 @@ using (var g = new Session())
     }
 }
 
+// Ear safety: a file far over full scale plays turned down, and broken samples count as broken.
+{
+    var hot = Path.Combine(session.Folder, "hot.wav");
+    using (var w = new WaveFileWriter(hot, WaveFormat.CreateIeeeFloatWaveFormat(44100, 1)))
+        for (var i = 0; i < 4410; i++) w.WriteSample((float)(4.0 * Math.Sin(i * 0.1)));
+    var hp = new Player();
+    hp.Load(hot);
+    Expect(Math.Abs(hp.Peak - 4) < 0.01 && Math.Abs(hp.SafetyCutDb - 12.5) < 0.3, $"a 4x-hot file plays {hp.SafetyCutDb:0.0} dB down");
+    hp.Load(v0.Path);
+    Expect(hp.SafetyCutDb == 0, "a normal file isn't turned down");
+}
+
+// Disk safety: with the limit lowered to 5 MB, a huge stretch is stopped with a sentence.
+{
+    var saved = CdpRunner.MaxRunBytes;
+    CdpRunner.MaxRunBytes = 5_000_000;
+    try
+    {
+        var stretch = Catalog.All.First(d => d.Name == "Time stretch");
+        await Engine.RenderAsync(stretch, v0.Path, new[] { 200.0 }, session.NewPath(), 44100, CancellationToken.None);
+        Expect(false, "a 200x stretch past the limit should be stopped");
+    }
+    catch (CdpException ex) { Expect(ex.Message.StartsWith("Stopped: the result passed"), $"disk guard: {ex.Message}"); }
+    finally { CdpRunner.MaxRunBytes = saved; }
+}
+
 // Trim and remove, through CDP, on the 3-second stereo source.
 using (var t = new Session())
 {
