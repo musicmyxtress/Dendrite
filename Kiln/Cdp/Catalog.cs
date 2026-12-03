@@ -95,6 +95,13 @@ public static class Catalog
     // The sweeping filter's gain, from CDP's rule of thumb: acuity (1/3)^n wants gain (2/3)^n.
     private static double SweepGain(double acuity) => Math.Pow(2.0 / 3, Math.Log(acuity) / Math.Log(1.0 / 3));
 
+    // filter variable: one filter held at a frequency. Sharpness is CDP's acuity
+    // (smaller is tighter); the gain follows CDP's rule of thumb so a tight
+    // filter isn't silent, except the notch, which removes so little it needs none.
+    private static ProcessDef Still(string name, int mode, string description, double freq, double sharp) =>
+        D(name, Filter, Wave, description,
+            new[] { Hz("Frequency", 0.1, 24000, freq), P("Sharpness", 0.0001, 1, sharp, 0.01, 4, "smaller is sharper"), Seconds("Ring-out tail", 0, 600, 0, 0.5) },
+            (i, o, v) => ("filter", A("variable", mode.ToString(), i!, o, N(v[1]), N(mode == 1 ? 1 : SweepGain(v[1])), N(v[0]), "-t" + N(v[2]))));
     public static readonly IReadOnlyList<ProcessDef> All = new[]
     {
         // ================= Generators =================
@@ -329,6 +336,10 @@ public static class Catalog
         D("High pass", Filter, Wave, "Keeps the frequencies above the cutoff.",
             new[] { Hz("Cutoff", 20, 20000, 500) },
             (i, o, v) => ("filter", A("lohi", "1", i!, o, "-60", N(v[0]), N(v[0] / 1.3)))),
+        Still("Band pass", 2, "Keeps only a band around the frequency and removes the rest. Very sharp settings ring like a struck pipe.", 1000, 0.05),
+        Still("Notch", 1, "Removes a band around the frequency and keeps the rest.", 1000, 0.1),
+        Still("Resonant low pass", 3, "A low pass that rings at its cutoff. The sharper it is, the more it sings.", 1000, 0.05),
+        Still("Resonant high pass", 4, "A high pass that rings at its cutoff. The sharper it is, the more it sings.", 500, 0.05),
         D("Boost or cut a band", Filter, Wave, "Raises or lowers a band of frequencies around a centre.",
             new[] { Hz("Centre", 1, 24000, 1000), Hz("Width", 1, 24000, 300), P("Gain", -96, 96, 10, 1, 0, "decibels") },
             (i, o, v) => ("filter", A("fixed", "3", i!, o, N(v[1]), N(v[2]), N(v[0])))),
