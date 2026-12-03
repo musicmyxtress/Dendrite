@@ -142,8 +142,10 @@ public static class Catalog
         // ================= Generators =================
         Tone("Sine tone", 1, "A pure sine wave."),
         Tone("Square tone", 2, "A hollow, buzzy square wave."),
-        Tone("Sawtooth tone", 3, "A bright sawtooth wave."),
-        Tone("Ramp tone", 4, "A ramp wave, the sawtooth turned around."),
+        // CDP's labels are crossed: its "sawtooth" (mode 3) draws a triangle and its
+        // "ramp" (mode 4) is the real, falling sawtooth (synth/wave.c, gentable).
+        Tone("Triangle tone", 3, "A soft triangle wave, between sine and square. CDP's manual calls it a sawtooth."),
+        Tone("Sawtooth tone", 4, "A bright, buzzy sawtooth wave. CDP's manual calls it a ramp."),
         new ProcessDef
         {
             Name = "Noise", Menu = Generators, Kind = ProcessKind.Generator,

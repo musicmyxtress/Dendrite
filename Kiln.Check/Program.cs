@@ -79,6 +79,29 @@ foreach (var def in Catalog.All)
         Console.WriteLine($"FAIL {def.Name,-24} {ex.Message}");
     }
 }
+// The tones are what their names say. CDP's own labels are crossed (its "sawtooth"
+// is a triangle), so measure: a sawtooth has a strong 2nd harmonic, a triangle none.
+{
+    double SecondHarmonic(string toneName)
+    {
+        var def = Catalog.All.First(d => d.Name == toneName);
+        var path = session.NewPath();
+        Engine.RenderAsync(def, null, def.Params.Select(q => q.Default).ToArray(), path, 44100, CancellationToken.None).GetAwaiter().GetResult();
+        using var r = new AudioFileReader(path);
+        var buf = new float[r.WaveFormat.SampleRate * r.WaveFormat.Channels];
+        var n = r.Read(buf, 0, buf.Length) / r.WaveFormat.Channels;
+        double Level(double hz)
+        {
+            double re = 0, im = 0;
+            for (var k = 0; k < n; k++) { var x = buf[k * r.WaveFormat.Channels]; var ph = 2 * Math.PI * hz * k / r.WaveFormat.SampleRate; re += x * Math.Cos(ph); im += x * Math.Sin(ph); }
+            return Math.Sqrt(re * re + im * im);
+        }
+        return Level(440) / Level(220); // the tones default to 220 Hz
+    }
+    var saw = SecondHarmonic("Sawtooth tone");
+    var tri = SecondHarmonic("Triangle tone");
+    Expect(saw > 0.3 && tri < 0.05, $"sawtooth has a 2nd harmonic ({saw:0.00} of the fundamental), triangle doesn't ({tri:0.00})");
+}
 // Every process names itself the way the CDP manual does.
 {
     var unnamed = Catalog.All.Where(d => d.CdpName.Length == 0).Select(d => d.Name).ToList();
