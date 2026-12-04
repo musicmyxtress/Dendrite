@@ -626,7 +626,7 @@ public sealed class MainForm : Form
     private static string Summarise(ProcessDef def, double[] values)
     {
         if (values.Length == 0) return def.Name.ToLowerInvariant();
-        var parts = def.Params.Select((p, i) => $"{p.Label.ToLowerInvariant()} {Num(values[i])}");
+        var parts = def.Params.Select((p, i) => $"{p.Label.ToLowerInvariant()} {(p.Choices != null ? p.Say(values[i]) : Num(values[i]))}");
         return $"{def.Name.ToLowerInvariant()}, {string.Join(", ", parts)}";
     }
 

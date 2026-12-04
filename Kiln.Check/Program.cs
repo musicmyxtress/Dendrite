@@ -322,6 +322,52 @@ using (var t = new Session())
     Expect(Math.Abs(rp.LastPosition - pos) < 0.1, "a nudge preview leaves the position alone");
 }
 
+// Tuning noise: Tune to notes and Tuned filter bank put noise's energy on the
+// chosen note. A single note on A 220 must stand well above the semitones beside it.
+// Then every chord and every progression must be accepted by CDP, and so must the
+// fastest chord change (the longest note list Kiln writes).
+{
+    var noiseDef = Catalog.All.First(d => d.Name == "Noise");
+    var noise = session.NewPath();
+    await Engine.RenderAsync(noiseDef, null, noiseDef.Params.Select(q => q.Default).ToArray(), noise, 44100, CancellationToken.None);
+    double Level(string path, double hz)
+    {
+        using var r = new AudioFileReader(path);
+        var ch = r.WaveFormat.Channels; var rate = r.WaveFormat.SampleRate;
+        var buf = new float[rate * ch * 2];
+        var n = r.Read(buf, 0, buf.Length) / ch;
+        double re = 0, im = 0;
+        for (var k = rate / 2; k < n; k++) { var ph = 2 * Math.PI * hz * k / rate; re += buf[k * ch] * Math.Cos(ph); im += buf[k * ch] * Math.Sin(ph); }
+        return Math.Sqrt(re * re + im * im);
+    }
+    foreach (var name in new[] { "Tune to notes", "Tuned filter bank" })
+    {
+        var def = Catalog.All.First(d => d.Name == name);
+        var v = def.Params.Select(q => q.Default).ToArray();
+        v[0] = 57; v[1] = 1; // A below middle C, single note
+        var outPath = session.NewPath();
+        await Engine.RenderAsync(def, noise, v, outPath, 44100, CancellationToken.None);
+        var on = Level(outPath, 220);
+        var off = Math.Max(Level(outPath, 207.65), Level(outPath, 233.08));
+        Expect(on > 4 * off, $"{name} puts noise on A 220: {on / Math.Max(off, 1e-9):0.0} times the semitones beside it");
+
+        var bad = new List<string>();
+        async Task Try(string what, Action<double[]> set)
+        {
+            var w = def.Params.Select(q => q.Default).ToArray();
+            set(w);
+            try { await Engine.RenderAsync(def, noise, w, session.NewPath(), 44100, CancellationToken.None); }
+            catch (Exception ex) { bad.Add($"{what}: {ex.Message}"); }
+        }
+        for (var c = 1; c <= Harmony.Chords.Length; c++) { var cc = c; await Try(Harmony.Chords[c - 1], w => { w[1] = cc; w[2] = Harmony.Progressions.Length; w[3] = 0.25; }); }
+        for (var g = 1; g <= Harmony.Progressions.Length; g++) { var gg = g; await Try(Harmony.Progressions[g - 1], w => { w[1] = Harmony.Chords.Length; w[2] = gg; w[3] = 0.25; w[4] = 0.5; }); }
+        await Try("fastest change", w => { w[2] = 9; w[3] = 0.01; });
+        await Try("top and bottom notes", w => { w[0] = 127; w[1] = 2; w[2] = 8; });
+        await Try("bottom note", w => { w[0] = 0; w[1] = 15; w[2] = 11; });
+        Expect(bad.Count == 0, $"{name} takes every chord, progression and extreme: {(bad.Count == 0 ? "all" : string.Join("; ", bad))}");
+    }
+}
+
 Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILED");
 
 static double Secs(string path)

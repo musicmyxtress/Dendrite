@@ -24,14 +24,16 @@ public sealed class ProcessDialog : Form
     private readonly Session _session;
     private readonly SpeechManager _speech;
     private readonly int _generatorRate;
-    private readonly List<NumericUpDown> _boxes = new();
+    // One entry per setting: a spin box, or null for a named choice (read from _choices instead).
+    private readonly List<NumericUpDown?> _boxes = new();
+    private readonly Dictionary<int, ComboBox> _choices = new();
     private readonly CheckBox _auto;
     private readonly System.Windows.Forms.Timer _settle = new() { Interval = SettleMs };
     private readonly List<string> _scratch = new();
     private CancellationTokenSource? _run;
     private string? _excerpt;
 
-    public double[] Values => _boxes.Select(b => (double)b.Value).ToArray();
+    public double[] Values => _boxes.Select((b, i) => b != null ? (double)b.Value : _choices[i].SelectedIndex + 1).ToArray();
 
     public ProcessDialog(ProcessDef def, Player player, Session session, SpeechManager speech, int generatorRate)
     {
@@ -66,6 +68,18 @@ public sealed class ProcessDialog : Form
         {
             var unit = p.Unit.Length > 0 ? $" ({p.Unit})" : "";
             layout.Controls.Add(new Label { Text = p.Label + unit, AutoSize = true, Margin = new Padding(3, 10, 3, 0) });
+            if (p.Choices != null)
+            {
+                // A list says the option's name as you arrow, where a spin box would only say its number.
+                var list = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, AccessibleName = p.Label };
+                list.Items.AddRange(p.Choices.ToArray<object>());
+                list.SelectedIndex = (int)p.Default - 1;
+                list.SelectedIndexChanged += (_, _) => { if (_auto!.Checked) { _settle.Stop(); _settle.Start(); } };
+                _choices[_boxes.Count] = list;
+                _boxes.Add(null);
+                layout.Controls.Add(list);
+                continue;
+            }
             var box = new NumericUpDown
             {
                 Minimum = (decimal)p.Min,
@@ -155,6 +169,7 @@ public sealed class ProcessDialog : Form
     {
         var box = _boxes[index];
         var p = _def.Params[index];
+        if (box == null) { _speech.Speak(Engine.Explain(_def, values, r), true); return; } // a named choice has no range to fit
         var scale = (decimal)Math.Pow(10, p.Decimals);
         if (r.Value < r.Min)
         {

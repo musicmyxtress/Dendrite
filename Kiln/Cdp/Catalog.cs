@@ -43,6 +43,20 @@ public static class Catalog
     private static ParamDef Ms(string label, double min, double max, double def, double step = 5) =>
         new(label, min, max, def, step, 0, "milliseconds");
 
+    /// <summary>A named list; its value is the chosen option's position, from 1.</summary>
+    private static ParamDef Choice(string label, IReadOnlyList<string> options, int def) =>
+        new(label, 1, options.Count, def, 1, Choices: options);
+
+    // The settings tunevary and filter varibank share: which notes, and how they move.
+    private static ParamDef[] NoteSettings(double root, int chord) => new[]
+    {
+        P("Root note", 0, 127, root, 1, 1, "MIDI note, 60 is middle C"),
+        Choice("Chord", Harmony.Chords, chord),
+        Choice("Progression", Harmony.Progressions, 1),
+        Seconds("Chord change every", 0.01, 600, 2, 0.25),
+        P("Glide", 0, 1, 0, 0.05, 2, "0 jumps, 1 slides the whole way"),
+    };
+
     private static readonly ParamDef Variation = new("Variation", 1, 256, 1, 1, 0, "a different random take for each number");
 
     private static ProcessDef D(string name, string menu, ProcessKind kind, string description, ParamDef[] ps,
@@ -210,6 +224,21 @@ public static class Catalog
             Params = new[] { P("Steps in the path", 2, 64, 8, 1), P("Largest step", 1, 1000, 12, 1, 0, "windows"), P("Forward lean", 0, 1, 0.6, 0.05, 2, "0 any way, 1 always forward"), Variation },
             Build = (i, o, v) => ("blur", A("weave", i!, o, "weave.txt")),
             Files = v => new[] { ("weave.txt", WeavePath((int)v[0], (int)v[1], v[2], (int)v[3])) },
+        },
+        new ProcessDef
+        {
+            Name = "Tune to notes", Menu = Spectral, Kind = Spec,
+            Description = "Pulls every partial onto the harmonics of the notes you choose, so noise and clatter sing a note, a chord or a progression.",
+            Params = NoteSettings(48, 4).Concat(new[]
+            {
+                P("Focus", 0, 1, 1, 0.05, 2, "how far partials move onto the notes"),
+                P("Clarity", 0, 1, 0.5, 0.05, 2, "how much the rest is pushed down"),
+                P("Partials retuned", 0, 4096, 0, 1, 0, "the loudest few each moment, 0 for all"),
+                Hz("Ignore below", 10, 20000, 10),
+            }).ToArray(),
+            Build = (i, o, v) => ("tunevary", A(new[] { "tunevary", i!, o, "notes.txt", "-f" + N(v[5]), "-c" + N(v[6]), "-b" + N(v[8]) }
+                .Concat(v[7] >= 1 ? new[] { "-t" + N(v[7]) } : Array.Empty<string>()).ToArray())),
+            Files = v => new[] { ("notes.txt", Harmony.TuneTemplate(v[0], (int)v[1], (int)v[2], v[3], v[4])) },
         },
         D("Trace loudest partials", Spectral, Spec, "Keeps only the strongest partials: a clean, whistling outline.",
             new[] { P("Partials kept", 1, 8192, 10, 1) },
@@ -405,6 +434,23 @@ public static class Catalog
         D("Harmonic resonator", Filter, Wave, "A bank of tight filters on a harmonic series, so the sound sings that chord.",
             new[] { Hz("Fundamental", 1, 16000, 110, 1), P("Tightness", 0.001, 9999, 50, 5, 3, "Q"), Hz("Highest", 2, 16000, 8000, 100), P("Gain", 0.001, 10000, 1, 0.1, 3) },
             (i, o, v) => ("filter", A("bank", "1", i!, o, N(v[1]), N(v[3]), N(v[0]), N(v[2])))),
+        new ProcessDef
+        {
+            Name = "Tuned filter bank", Menu = Filter, Kind = Wave,
+            Description = "A bank of tight filters on the notes you choose, and their harmonics, so the sound rings a note, a chord or a progression. Very high notes get only the harmonics that fit below 22 kilohertz.",
+            Params = NoteSettings(48, 4).Concat(new[]
+            {
+                P("Tightness", 0.001, 10000, 200, 10, 3, "Q"),
+                P("Gain", 0.001, 10000, 4, 0.5, 3),
+                P("Harmonics per note", 1, 200, 4, 1),
+                P("Harmonic roll-off", -96, 0, -6, 1, 1, "decibels per harmonic"),
+                Seconds("Tail", 0, 600, 1, 0.25),
+                Choice("Double filtering", new[] { "Off", "On" }, 1),
+            }).ToArray(),
+            Build = (i, o, v) => ("filter", A(new[] { "varibank", "2", i!, o, "notes.txt", N(v[5]), N(v[6]),
+                "-t" + N(v[9]), "-h" + N(Harmony.HarmonicsThatFit(v[0], (int)v[1], (int)v[2], (int)v[7])), "-r" + N(v[8]) }.Concat(v[10] >= 2 ? new[] { "-d" } : Array.Empty<string>()).ToArray())),
+            Files = v => new[] { ("notes.txt", Harmony.FilterData(v[0], (int)v[1], (int)v[2], v[3], v[4])) },
+        },
         D("Sweeping band pass", Filter, Wave, "A narrow band sweeps up and down, like a slow wah.",
             new[] { Hz("Lowest", 20, 10000, 200), Hz("Highest", 50, 20000, 4000, 50), P("Sweeps per second", 0, 50, 0.5, 0.05, 2), P("Sharpness", 0.0001, 1, 0.05, 0.01, 4, "smaller is sharper") },
             (i, o, v) => ("filter", A("sweeping", "2", i!, o, N(v[3]), N(SweepGain(v[3])), N(v[0]), N(v[1]), N(v[2])))),

@@ -19,7 +19,11 @@ public enum ProcessKind
     Generator,
 }
 
-/// <summary>One setting in a process's dialog: a number with a range.</summary>
+/// <summary>
+/// One setting in a process's dialog: a number with a range, or, when Choices
+/// is set, a list of named options whose value is the 1-based position of the
+/// chosen one (so "Minor" is heard, not "5").
+/// </summary>
 public sealed record ParamDef(
     string Label,
     double Min,
@@ -28,7 +32,13 @@ public sealed record ParamDef(
     double Step,
     int Decimals = 0,
     string Unit = "",
-    bool IsDuration = false);
+    bool IsDuration = false,
+    IReadOnlyList<string>? Choices = null)
+{
+    /// <summary>The value as it should be said: the option's name for a choice, else the number.</summary>
+    public string Say(double value) =>
+        Choices != null && value >= 1 && value <= Choices.Count ? Choices[(int)value - 1] : ProcessDef.N(value);
+}
 
 /// <summary>
 /// One CDP process as Kiln shows it: a menu name, its settings, and how to
@@ -80,7 +90,7 @@ public sealed class ProcessDef
     private static readonly HashSet<string> OneJob = new()
     {
         "caltrain", "superaccu", "selfsim", "glisten", "specfold", "distshift", "distwarp", "quirk", "scramble",
-        "clip", "tremolo", "newdelay", "bounce", "hover", "gate", "constrict", "rmverb",
+        "clip", "tremolo", "newdelay", "tunevary", "bounce", "hover", "gate", "constrict", "rmverb",
     };
 
     /// <summary>A number as CDP wants it: invariant culture, no exponent.</summary>
