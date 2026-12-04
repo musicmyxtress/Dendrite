@@ -407,6 +407,51 @@ using (var t = new Session())
     Expect(seen == "1100 1101 1100 1000 20000 20000 20 20 | 48.1 48.2 58.2", $"dialog jump keys: {seen}");
 }
 
+// F5 during a slow audition with the same settings lets it finish rather than
+// starting over (pressing it again used to restart the wait every time).
+{
+    string? seen = null;
+    var t = new Thread(() =>
+    {
+        using var sp = new Kiln.Speech.SpeechManager();
+        using var pl = new Player();
+        using var se = new Session();
+        se.Open(src);
+        pl.Load(src);
+        var def = Catalog.All.First(d => d.Name == "Harmonic resonator");
+        using var dlg = new Kiln.UI.ProcessDialog(def, pl, se, sp, 44100)
+            { StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-3000, -3000), ShowInTaskbar = false };
+        dlg.Show();
+        IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(k => All(k).Prepend(k));
+        var wasAuto = Kiln.Prefs.Current.AuditionAsIChange;
+        All(dlg).OfType<CheckBox>().First().Checked = false; // F5 only; the remembered choice is put back below
+        var boxes = All(dlg).OfType<NumericUpDown>().ToList();
+        boxes[0].Value = 30; boxes[2].Value = 16000; // many harmonics: a slow render
+        var f = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var now = typeof(Kiln.UI.ProcessDialog).GetMethod("AuditionNow", f)!;
+        var started = typeof(Kiln.UI.ProcessDialog).GetField("_runStarted", f)!;
+        var running = typeof(Kiln.UI.ProcessDialog).GetField("_runValues", f)!;
+        now.Invoke(dlg, null);
+        var first = (DateTime)started.GetValue(dlg)!;
+        var until = DateTime.Now.AddSeconds(0.5);
+        while (DateTime.Now < until) { Application.DoEvents(); Thread.Sleep(10); }
+        var busy = running.GetValue(dlg) != null;
+        now.Invoke(dlg, null);
+        var kept = (DateTime)started.GetValue(dlg)! == first;
+        until = DateTime.Now.AddSeconds(90);
+        while (running.GetValue(dlg) != null && DateTime.Now < until) { Application.DoEvents(); Thread.Sleep(10); }
+        var played = pl.IsPlaying;
+        pl.Stop();
+        All(dlg).OfType<CheckBox>().First().Checked = wasAuto;
+        dlg.Close();
+        seen = $"busy {busy}, kept {kept}, played {played}";
+    });
+    t.SetApartmentState(ApartmentState.STA);
+    t.Start();
+    t.Join();
+    Expect(seen == "busy True, kept True, played True", $"second F5 lets a slow audition finish: {seen}");
+}
+
 Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILED");
 
 static double Secs(string path)

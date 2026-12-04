@@ -35,6 +35,11 @@ public sealed class ProcessDialog : Form
     private readonly System.Windows.Forms.Timer _settle = new() { Interval = SettleMs };
     private readonly List<string> _scratch = new();
     private CancellationTokenSource? _run;
+    // The audition being rendered: its settings and when it started, so F5 with
+    // the same settings lets it finish rather than starting over.
+    private double[]? _runValues;
+    private DateTime _runStarted;
+    private readonly System.Windows.Forms.Timer _slow = new() { Interval = 1500 };
     private string? _excerpt;
 
     public double[] Values => _boxes.Select((b, i) => b != null ? (double)b.Value : _choices[i].SelectedIndex + 1).ToArray();
@@ -112,13 +117,15 @@ public sealed class ProcessDialog : Form
         var apply = new Button { Text = "A&pply", DialogResult = DialogResult.OK, AutoSize = true };
         var audition = new Button { Text = "Audition &now (F5)", AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-        audition.Click += (_, _) => StartAudition();
+        audition.Click += (_, _) => AuditionNow();
         buttons.Controls.AddRange(new Control[] { apply, audition, cancel });
         layout.Controls.Add(buttons);
         AcceptButton = apply;
         CancelButton = cancel;
 
         _settle.Tick += (_, _) => { _settle.Stop(); StartAudition(); };
+        // A long render is otherwise silent, which sounds like F5 did nothing.
+        _slow.Tick += (_, _) => { _slow.Stop(); if (_runValues != null) _speech.Speak("Working.", false); };
     }
 
     /// <summary>
@@ -158,8 +165,20 @@ public sealed class ProcessDialog : Form
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (e.KeyCode == Keys.F5) { e.Handled = true; StartAudition(); }
+        if (e.KeyCode == Keys.F5) { e.Handled = true; AuditionNow(); }
         base.OnKeyDown(e);
+    }
+
+    /// <summary>F5 or the button: audition, unless this same audition is already being made.</summary>
+    private void AuditionNow()
+    {
+        if (_runValues != null && _runValues.SequenceEqual(Values))
+        {
+            var secs = (int)Math.Round((DateTime.Now - _runStarted).TotalSeconds);
+            _speech.Speak($"Still working, {secs} {(secs == 1 ? "second" : "seconds")}.", true);
+            return;
+        }
+        StartAudition();
     }
 
     private async void StartAudition()
@@ -167,6 +186,12 @@ public sealed class ProcessDialog : Form
         _run?.Cancel();
         var cts = _run = new CancellationTokenSource();
         var values = Values;
+        _runValues = values.ToArray(); // a copy: generators shorten values below
+        var started = _runStarted = DateTime.Now;
+        _slow.Stop();
+        _slow.Start();
+        Log.Write($"audition start: {_def.Name} [{string.Join(" ", values.Select(ProcessDef.N))}]");
+        var outcome = "cancelled";
         try
         {
             string? input = null;
@@ -177,7 +202,7 @@ public sealed class ProcessDialog : Form
             }
             else
             {
-                if (_session.Current == null) { _speech.Speak("Nothing to audition on. Open or generate a sound first.", true); return; }
+                if (_session.Current == null) { outcome = "no sound open"; _speech.Speak("Nothing to audition on. Open or generate a sound first.", true); return; }
                 if (_excerpt == null)
                 {
                     _excerpt = Track(_session.ScratchPath("excerpt"));
@@ -191,15 +216,23 @@ public sealed class ProcessDialog : Form
             await Engine.RenderAsync(_def, input, values, output, _generatorRate, cts.Token);
             if (cts.IsCancellationRequested || IsDisposed) return;
             _player.PlayFile(output);
+            outcome = "played";
         }
         catch (OperationCanceledException) { /* a newer audition replaced this one */ }
         catch (CdpRangeException r) when (!cts.IsCancellationRequested && Engine.SettingFor(_def, values, r) is int i)
         {
+            outcome = "out of range";
             FitToRange(i, r, values);
         }
         catch (Exception ex) when (!cts.IsCancellationRequested)
         {
+            outcome = "failed: " + ex.Message;
             _speech.Speak(Engine.Explain(_def, values, ex), true);
+        }
+        finally
+        {
+            Log.Write($"audition {outcome} after {(DateTime.Now - started).TotalSeconds:0.0} s: {_def.Name}");
+            if (cts == _run) { _runValues = null; _slow.Stop(); }
         }
     }
 
@@ -240,6 +273,7 @@ public sealed class ProcessDialog : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _settle.Stop();
+        _slow.Stop();
         _run?.Cancel();
         _player.Stop();
         foreach (var f in _scratch)
