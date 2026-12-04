@@ -368,6 +368,45 @@ using (var t = new Session())
     }
 }
 
+// Dialog keys: Page Up/Down ten steps, Alt+Up/Down a tenth of a step, Home/End
+// the ends of the range. Keys go through the dialog's own key handling (the
+// modifier state can't be faked with a posted message, so it's called directly).
+{
+    string? seen = null;
+    var t = new Thread(() =>
+    {
+        using var sp = new Kiln.Speech.SpeechManager(); // never initialised: silent
+        using var pl = new Player();
+        using var se = new Session();
+        IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(k => All(k).Prepend(k));
+        string Run(string name, params Keys[] keys)
+        {
+            using var dlg = new Kiln.UI.ProcessDialog(Catalog.All.First(d => d.Name == name), pl, se, sp, 44100)
+                { StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-3000, -3000), ShowInTaskbar = false };
+            dlg.Show();
+            var box = All(dlg).OfType<NumericUpDown>().First();
+            box.Focus();
+            Application.DoEvents();
+            var cmd = typeof(Form).GetMethod("ProcessCmdKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var got = new List<string>();
+            foreach (var k in keys)
+            {
+                var m = new Message();
+                cmd.Invoke(dlg, new object[] { m, k });
+                got.Add(box.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            dlg.Close();
+            return string.Join(" ", got);
+        }
+        seen = Run("Low pass", Keys.PageUp, Keys.Alt | Keys.Up, Keys.Alt | Keys.Down, Keys.PageDown, Keys.End, Keys.PageUp, Keys.Home, Keys.PageDown)
+             + " | " + Run("Tune to notes", Keys.Alt | Keys.Up, Keys.Alt | Keys.Up, Keys.PageUp);
+    });
+    t.SetApartmentState(ApartmentState.STA);
+    t.Start();
+    t.Join();
+    Expect(seen == "1100 1101 1100 1000 20000 20000 20 20 | 48.1 48.2 58.2", $"dialog jump keys: {seen}");
+}
+
 Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILED");
 
 static double Secs(string path)

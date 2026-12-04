@@ -12,6 +12,10 @@ namespace Kiln.UI;
 /// killed and a new one starts, so you hear your latest value. Auditions are
 /// scratch files and never become versions. Enter applies the process to the
 /// whole sound; Escape throws everything away.
+///
+/// Untick "Audition as I change settings" (Kiln remembers it) and only F5
+/// auditions. In a number box, Page Up and Down move ten steps, Alt+Up and
+/// Down a tenth of a step, and Home and End go to the lowest and highest value.
 /// </summary>
 public sealed class ProcessDialog : Form
 {
@@ -95,7 +99,13 @@ public sealed class ProcessDialog : Form
             layout.Controls.Add(box);
         }
 
-        _auto = new CheckBox { Text = "&Audition as I change settings", Checked = true, AutoSize = true, Margin = new Padding(3, 12, 3, 3) };
+        _auto = new CheckBox { Text = "&Audition as I change settings", Checked = Prefs.Current.AuditionAsIChange, AutoSize = true, Margin = new Padding(3, 12, 3, 3) };
+        _auto.CheckedChanged += (_, _) =>
+        {
+            Prefs.Current.AuditionAsIChange = _auto.Checked;
+            Prefs.Current.Save();
+            if (!_auto.Checked) { _settle.Stop(); _speech.Speak("F5 auditions.", false); }
+        };
         layout.Controls.Add(_auto);
 
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 10, 0, 0) };
@@ -109,6 +119,41 @@ public sealed class ProcessDialog : Form
         CancelButton = cancel;
 
         _settle.Tick += (_, _) => { _settle.Stop(); StartAudition(); };
+    }
+
+    /// <summary>
+    /// Bigger and smaller moves in a number box, which Windows' own spin box
+    /// doesn't have: Page Up/Down ten steps, Alt+Up/Down a tenth of a step (no
+    /// finer than the box shows), Home/End to the ends of the range. Kiln says
+    /// the new value, since the screen reader doesn't know these keys move it.
+    /// </summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        var box = _boxes.FirstOrDefault(b => b != null && b.ContainsFocus);
+        if (box != null)
+        {
+            var step = box.Increment;
+            var fine = Math.Max(step / 10, (decimal)Math.Pow(10, -box.DecimalPlaces));
+            decimal? to = keyData switch
+            {
+                Keys.PageUp => box.Value + step * 10,
+                Keys.PageDown => box.Value - step * 10,
+                Keys.Alt | Keys.Up => box.Value + fine,
+                Keys.Alt | Keys.Down => box.Value - fine,
+                Keys.Home => box.Minimum,
+                Keys.End => box.Maximum,
+                _ => null,
+            };
+            if (to is decimal v)
+            {
+                v = Math.Clamp(Math.Round(v, box.DecimalPlaces), box.Minimum, box.Maximum);
+                box.Value = v;
+                var end = v == box.Maximum ? ", highest" : v == box.Minimum ? ", lowest" : "";
+                _speech.Speak(v.ToString(System.Globalization.CultureInfo.InvariantCulture) + end, true);
+                return true;
+            }
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
