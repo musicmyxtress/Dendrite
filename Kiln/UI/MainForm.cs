@@ -72,6 +72,7 @@ public sealed class MainForm : Form
         _undo = Item("&Undo", Keys.Control | Keys.Z, Undo);
         _redo = Item("&Redo", Keys.Control | Keys.Y, Redo);
         edit.DropDownItems.AddRange(new ToolStripItem[] { _undo, _redo });
+        edit.DropDownItems.Add(Item("&History and branches...", Keys.Control | Keys.H, ShowHistory));
         edit.DropDownItems.Add(new ToolStripSeparator());
         edit.DropDownItems.Add(Item("Mark &start here", "[", () => SetMark(true)));
         edit.DropDownItems.Add(Item("Mark &end here", "]", () => SetMark(false)));
@@ -318,7 +319,7 @@ public sealed class MainForm : Form
 
         var unsaved = _session.CurrentIsUnsaved ? $" Version {_session.Current.Number}, the one you're on, isn't saved." : "";
         var answer = MessageBox.Show(this,
-            $"Start over? This drops all {count} version{(count == 1 ? "" : "s")} and goes back to the original {_session.SourceName}.{unsaved} This can't be undone.",
+            $"Start over? This drops all {count} version{(count == 1 ? "" : "s")}{(_session.Branches.Count > 1 ? $" in all {_session.Branches.Count} branches" : "")} and goes back to the original {_session.SourceName}.{unsaved} This can't be undone.",
             "Start over", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
         if (answer != DialogResult.Yes) { Say("Kept everything."); return; }
 
@@ -484,7 +485,7 @@ public sealed class MainForm : Form
         if (!HasMarks) { Say("Set marks first. Left bracket marks the start, right bracket the end."); return; }
         var (s, e) = MarkedRange();
         if (s <= 0.0005 && e >= _player.Seconds - 0.0005) { Say("The marks cover the whole sound, so there's nothing to trim."); return; }
-        _ = Render(Catalog.Trim, new[] { s, e }, $"trimmed to {Num(s)} to {Num(e)} seconds");
+        _ = Render(Catalog.Trim, new[] { s, e }, $"{Num(s)} to {Num(e)} seconds");
     }
 
     private void RemoveMarked()
@@ -494,7 +495,7 @@ public sealed class MainForm : Form
         if (!HasMarks) { Say("Set marks first. Left bracket marks the start, right bracket the end."); return; }
         var (s, e) = MarkedRange();
         if (s <= 0.0005 && e >= _player.Seconds - 0.0005) { Say("The marks cover the whole sound. Removing it would leave nothing."); return; }
-        _ = Render(Catalog.Remove, new[] { s, e }, $"removed {Num(s)} to {Num(e)} seconds");
+        _ = Render(Catalog.Remove, new[] { s, e }, $"{Num(s)} to {Num(e)} seconds");
     }
 
     /// <summary>
@@ -549,8 +550,8 @@ public sealed class MainForm : Form
         var s = _player.Semitones;
         if (s == 0) { Say("The pitch preview is at 0, so there's nothing to apply."); return; }
         _ = Render(Catalog.TransposeSpectrum, new[] { s },
-            $"pitch {(s > 0 ? "up" : "down")} {Num(Math.Abs(s))} semitones",
-            after: () => _player.Semitones = 0);
+            $"{(s > 0 ? "up" : "down")} {Num(Math.Abs(s))} semitones",
+            after: () => _player.Semitones = 0, title: "Pitch");
     }
 
     // ---------- processes ----------
@@ -580,7 +581,7 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Runs a process on the whole sound, adds the result as a version, and plays it.</summary>
-    private async Task Render(ProcessDef def, double[] values, string description, Action? after = null)
+    private async Task Render(ProcessDef def, double[] values, string settings, Action? after = null, string? title = null)
     {
         if (Busy()) return;
         _player.Stop();
@@ -592,13 +593,19 @@ public sealed class MainForm : Form
         try
         {
             await Engine.RenderAsync(def, _session.Current?.Path, values, output, GeneratorRate(), cts.Token);
-            var v = _session.Add(output, description, out var dropped);
+            var from = _session.CurrentBranch;
+            var fromIndex = _session.CurrentIndex;
+            var v = _session.Add(output, title ?? def.Name, settings, out var started);
             _player.Load(v.Path);
             after?.Invoke();
-            var lost = dropped > 0 ? $" The {dropped} undone version{(dropped == 1 ? " was" : "s were")} dropped." : "";
+            // Applying after an undo used to drop the versions ahead; now they stay
+            // in their branch, and this one starts a new branch. Say so, so the
+            // branch it lands in is never a surprise.
+            var lost = started == null ? ""
+                : $" You'd gone back, so this started branch {started.Number}, from branch {from!.Number} version {fromIndex}. The later versions are still in branch {from.Number}.";
             // The marks were times in the old sound; in the new one they'd point at the wrong place.
             var marks = ClearMarks(speak: false);
-            Say($"{def.Name} done. Version {v.Number}, {Seconds()}.{lost}{marks}{LoudnessNote()}");
+            Say($"{def.Name} done. {_session.Where}, {Seconds()}.{lost}{marks}{LoudnessNote()}");
             _player.Play(false);
         }
         catch (OperationCanceledException) { /* said when Escape was pressed */ }
@@ -625,9 +632,9 @@ public sealed class MainForm : Form
 
     private static string Summarise(ProcessDef def, double[] values)
     {
-        if (values.Length == 0) return def.Name.ToLowerInvariant();
+        if (values.Length == 0) return "";
         var parts = def.Params.Select((p, i) => $"{p.Label.ToLowerInvariant()} {(p.Choices != null ? p.Say(values[i]) : Num(values[i]))}");
-        return $"{def.Name.ToLowerInvariant()}, {string.Join(", ", parts)}";
+        return string.Join(", ", parts);
     }
 
     private int GeneratorRate()
@@ -648,7 +655,46 @@ public sealed class MainForm : Form
         _player.Stop();
         _player.Load(v.Path);
         var marks = ClearMarks(speak: false);
-        Say($"{verb}. Version {v.Number}, {v.Description}. {Seconds()}.{marks}{LoudnessNote()}");
+        Say($"{verb}. {_session.Where}, {v.Description}. {Seconds()}.{marks}{LoudnessNote()}");
+        Refresh();
+    }
+
+    // ---------- history and branches ----------
+
+    /// <summary>
+    /// Control+H: the history list. Enter on a branch's newest version goes
+    /// there; Enter on an older one makes it version 0 of a new branch.
+    /// </summary>
+    private void ShowHistory()
+    {
+        if (Busy()) return;
+        if (_session.Current == null) { Say("No sound yet, so no history."); return; }
+        _player.Stop();
+        Refresh();
+        using var history = new HistoryForm(_session, _speech);
+        if (history.ShowDialog(this) != DialogResult.OK || history.ChosenBranch is not { } b)
+        {
+            Say($"Back to {_session.Where}.");
+            _summary.Focus();
+            return;
+        }
+        var index = history.ChosenIndex;
+        string said;
+        if (index == b.All.Count - 1)
+        {
+            var already = ReferenceEquals(b, _session.CurrentBranch) && index == _session.CurrentIndex;
+            var v = _session.GoTo(b, index);
+            said = already ? $"Still on {_session.Where}, {v.Description}." : $"{_session.Where}, {v.Description}.";
+        }
+        else
+        {
+            var nb = _session.BranchFrom(b, index);
+            said = $"Branch {nb.Number}, from branch {b.Number} version {index}. This is its version 0, {nb.All[0].Description}. What you apply now goes in branch {nb.Number}.";
+        }
+        _player.Load(_session.Current!.Path);
+        var marks = ClearMarks(speak: false);
+        Say($"{said} {Seconds()}.{marks}{LoudnessNote()}");
+        _summary.Focus();
         Refresh();
     }
 
@@ -676,7 +722,7 @@ public sealed class MainForm : Form
         var v = _session.Current!;
         var f = _player.Format;
         var ch = f.Channels switch { 1 => "mono", 2 => "stereo", var n => $"{n} channels" };
-        return $"Version {v.Number}, {v.Description}, {_session.SaveState}. {Seconds()}, {ch}, {f.SampleRate} hertz.";
+        return $"{_session.Where}, {v.Description}, {_session.SaveState}. {Seconds()}, {ch}, {f.SampleRate} hertz.";
     }
 
     public override void Refresh()
@@ -713,6 +759,9 @@ public sealed class MainForm : Form
         "Control+O: open from Places, where sounds play as you arrow and Control+F searches every sound folder at once (F1 there for its keys)",
         "Control+Shift+O: open with the Windows file dialog.  Control+S: save the current version as a new file",
         "Control+Z, Control+Y: undo and redo versions",
+        "Control+H: history. Arrow through the versions and each one plays; Enter on an older one",
+        "starts a new branch from it. Applying an effect after undoing also starts a new branch,",
+        "so nothing you've done is ever dropped.",
         "Control+Shift+Backspace: start over from the original, after a warning",
         "Control+I: say what the sound is",
         "",

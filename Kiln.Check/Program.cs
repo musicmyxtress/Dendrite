@@ -174,6 +174,49 @@ using (var s = new Session())
     Expect(File.Exists(s.Current.Path), "the original's copy is kept");
     Expect(s.StartOver() == 0, "start over at the original does nothing");
 }
+// Branches: nothing is dropped by going back and working again.
+using (var s = new Session())
+{
+    var orig = s.Open(src);
+    Expect(s.Current!.HistoryLine == "0. " + Path.GetFileName(src), $"version 0 is the file name ({s.Current.HistoryLine})");
+    string Step()
+    {
+        var path = s.NewPath();
+        File.Copy(orig.Path, path);
+        return path;
+    }
+    for (var i = 1; i <= 5; i++) s.Add(Step(), "Blur", $"amount {i}");
+    Expect(s.Current!.HistoryLine == "5. Blur, amount 5", $"later versions name the effect ({s.Current.HistoryLine})");
+    var trunk = s.CurrentBranch!;
+    var five = s.Current;
+
+    // Enter on an older version: version 3 becomes version 0 of branch 2.
+    var b2 = s.BranchFrom(trunk, 3);
+    Expect(b2.Number == 2 && s.CurrentIndex == 0 && s.Current!.Path == trunk.All[3].Path && s.Current.Number == 0,
+        "branching from version 3 makes it version 0 of branch 2, same file");
+    Expect(s.Where == "Branch 2, version 0", $"where says the branch ({s.Where})");
+    Expect(trunk.All.Count == 6, "branch 1 keeps all its versions");
+    Expect(ReferenceEquals(s.BranchFrom(trunk, 3), b2) && s.Branches.Count == 2, "branching again from the same spot reuses the empty branch");
+    s.Add(Step(), "Shred", "chunk 0.1", out var started);
+    Expect(started == null && s.Current!.Number == 1 && b2.All.Count == 2, "applying in a branch adds its version 1");
+
+    // Undo then apply: starts branch 3 instead of dropping branch 2's version 1.
+    s.Undo();
+    s.Add(Step(), "Reverse", "", out started);
+    Expect(started?.Number == 3 && started.GrewFrom == b2 && started.GrewAt == 0 && b2.All.Count == 2,
+        "applying after undo starts a new branch and drops nothing");
+    Expect(started!.Words == "Branch 3, from branch 2 version 0, 1 change", $"branch words ({started.Words})");
+
+    // Saving a version marks the same sound saved in every branch that holds it.
+    s.GoTo(trunk, 3);
+    s.MarkSaved(@"C:\somewhere	hree.wav");
+    s.GoTo(b2, 0);
+    Expect(!s.CurrentIsUnsaved, "a branch's version 0 shares its source's saved state");
+    Expect(ReferenceEquals(s.GoTo(trunk, 5), five), "go to returns to the newest version untouched");
+
+    var all = s.Branches.SelectMany(b => b.All).Select(v => v.Path).Distinct().Where(p => p != orig.Path).ToList();
+    Expect(s.StartOver() == 7 && s.Branches.Count == 1 && all.All(f => !File.Exists(f)), "start over drops every branch and its files");
+}
 using (var g = new Session())
 {
     var path = g.NewPath();
