@@ -16,6 +16,8 @@ namespace Dendrite.UI;
 /// Untick "Audition as I change settings" (Dendrite remembers it) and only F5
 /// auditions. In a number box, Page Up and Down move ten steps, Alt+Up and
 /// Down a tenth of a step, and Home and End go to the lowest and highest value.
+///
+/// F4 plays the same stretch without the effect, for A/B against F5.
 /// </summary>
 public sealed class ProcessDialog : Form
 {
@@ -136,6 +138,8 @@ public sealed class ProcessDialog : Form
     /// </summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        // Caught here, before a named-choice list sees it: F4 would open its drop-down.
+        if (keyData == Keys.F4) { PlayOriginal(); return true; }
         var box = _boxes.FirstOrDefault(b => b != null && b.ContainsFocus);
         if (box != null)
         {
@@ -181,6 +185,32 @@ public sealed class ProcessDialog : Form
         StartAudition();
     }
 
+    /// <summary>
+    /// F4: the stretch auditions work on, as it is now (the current version),
+    /// so F4 then F5 compares the sound without and with the effect. It runs
+    /// nothing and stops any audition being made, which would otherwise cut in.
+    /// </summary>
+    private void PlayOriginal()
+    {
+        if (_def.Kind == ProcessKind.Generator) { _speech.Speak("Nothing to compare. This effect makes a new sound.", true); return; }
+        if (_session.Current == null) { _speech.Speak("No sound open.", true); return; }
+        _settle.Stop();
+        if (_runValues != null) { _run?.Cancel(); _runValues = null; _slow.Stop(); }
+        _player.PlayFile(Excerpt());
+        Log.Write($"audition original: {_def.Name}");
+    }
+
+    /// <summary>The same few seconds every time the dialog auditions, written once.</summary>
+    private string Excerpt()
+    {
+        if (_excerpt == null)
+        {
+            _excerpt = Track(_session.ScratchPath("excerpt"));
+            _player.WriteExcerpt(_excerpt, AuditionSeconds);
+        }
+        return _excerpt;
+    }
+
     private async void StartAudition()
     {
         _run?.Cancel();
@@ -203,12 +233,7 @@ public sealed class ProcessDialog : Form
             else
             {
                 if (_session.Current == null) { outcome = "no sound open"; _speech.Speak("Nothing to audition on. Open or generate a sound first.", true); return; }
-                if (_excerpt == null)
-                {
-                    _excerpt = Track(_session.ScratchPath("excerpt"));
-                    _player.WriteExcerpt(_excerpt, AuditionSeconds);
-                }
-                input = _excerpt;
+                input = Excerpt();
             }
 
             var output = Track(_session.ScratchPath("result"));

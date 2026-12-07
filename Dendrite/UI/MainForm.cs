@@ -778,6 +778,7 @@ public sealed class MainForm : Form
         "",
         "In a process's settings: arrow a value and it auditions a few seconds",
         "of the sound from where you last stopped. F5 auditions now.",
+        "F4 plays the same few seconds without the effect, to compare with F5.",
         "Enter applies to the whole sound. Escape throws it away."), "Dendrite keys");
 
     private static string Num(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
