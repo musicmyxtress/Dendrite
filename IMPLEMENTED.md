@@ -2,6 +2,11 @@
 
 _Newest first. Browse in AIDE with Ctrl+I._
 
+## 2026-12-07 — Dendrite: F4 in effect dialogs plays the audition stretch without the effect, for A/B with F5
+In any effect dialog, F4 plays the same few seconds F5 auditions, but as the current version sounds without the effect, so F4 and F5 compare before and after. F4 stops an audition still being made so it can't cut in; generators say there's nothing to compare. F4 no longer opens a named-choice list's drop-down there (Alt+Down still does).
+- Files: Dendrite/UI/ProcessDialog.cs, Dendrite/UI/MainForm.cs
+- Commit: 0310ee6
+
 ## 2026-12-05 — Dendrite: history window and branches (renamed from Kiln)
 Control+H opens History: version 0 shows the file name, later versions the effect and its settings, and each plays as you arrow onto it. Enter on an older version makes it version 0 of a new branch; Left and Right move between branches. Applying an effect after undo now starts a branch instead of dropping versions. Kiln is renamed Dendrite, with a new desktop shortcut.
 - Files: Dendrite/Audio/Session.cs, Dendrite/UI/HistoryForm.cs, Dendrite/UI/MainForm.cs, Dendrite/Prefs.cs, Dendrite.Check/Program.cs
