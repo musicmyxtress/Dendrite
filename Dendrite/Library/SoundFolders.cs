@@ -11,12 +11,16 @@ namespace Dendrite.Library;
 /// The sound folders: the folders Tonic listens to for finding sounds by how
 /// they sound (Listening.SoundSearch), and the places every sound browser
 /// lists first. Not the library — that's what Shift+Y keeps and Y opens
-/// (UserLibrary); Blake named the two apart on 2026-10-11.
+/// (UserLibrary); the user named the two apart on 2026-10-11.
 ///
-/// On first use the list is filled with what Tonic finds — Splice's sample
-/// folder in its usual places — and from then on it's the user's: added from
-/// any sound browser (Control+Shift+F on a folder), removed in File > Sound
-/// Folders. Saved in %APPDATA%\Tonic\sound-folders.json.
+/// On first use the list is filled with Splice's sample folder, if it's in
+/// one of its usual places, and from then on it's the user's: added with
+/// Control+Shift+F on a folder in Places, removed with Delete twice.
+///
+/// Where Tonic is installed (it has saved %APPDATA%\Tonic\sound-folders.json),
+/// Dendrite shares that list, so adding or removing a folder in either program
+/// does it in both. Everywhere else Dendrite keeps its own list in
+/// %APPDATA%\Dendrite\sound-folders.json and never mentions Tonic.
 /// </summary>
 public static class SoundFolders
 {
@@ -24,8 +28,22 @@ public static class SoundFolders
 
     private static List<Folder>? _folders;
 
-    private static string FilePath =>
+    private static readonly string TonicFile =
         System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Tonic", "sound-folders.json");
+
+    private static readonly string OwnFile =
+        System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Dendrite", "sound-folders.json");
+
+    /// <summary>
+    /// Whether the list is shared with Tonic. Decided once per run, by whether
+    /// Tonic has saved its list, so Dendrite never creates a Tonic folder itself.
+    /// </summary>
+    public static bool SharedWithTonic { get; } = File.Exists(TonicFile);
+
+    private static string FilePath => SharedWithTonic ? TonicFile : OwnFile;
+
+    /// <summary>", here and in Tonic" when the list is shared, so speech only names Tonic for people who have it.</summary>
+    public static string AlsoInTonic(string here = "here and") => SharedWithTonic ? $", {here} in Tonic" : "";
 
     /// <summary>Raised after a folder is added or removed, on the thread that did it.</summary>
     public static event Action? Changed;
@@ -43,7 +61,7 @@ public static class SoundFolders
     /// <summary>Folders that exist right now (a drive may be unplugged).</summary>
     public static IEnumerable<Folder> Present => All.Where(f => Directory.Exists(f.Path));
 
-    /// <summary>What a fresh Tonic starts with: Splice's sample folder where Splice puts it by default.</summary>
+    /// <summary>What a fresh list starts with: Splice's sample folder where Splice puts it by default.</summary>
     private static List<Folder> Found()
     {
         var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);

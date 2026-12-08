@@ -10,10 +10,9 @@ namespace Dendrite.UI;
 /// as you land on it, Enter opens a folder or chooses the sound, Backspace
 /// goes up.
 ///
-/// The top level is Places: your sound folders only (the same list Tonic
-/// keeps, %APPDATA%\Tonic\sound-folders.json, so adding or removing one in
-/// either program does it in both), then the drives for browsing anywhere.
-/// Control+F at Places searches every sound folder at once (Blake,
+/// The top level is Places: your sound folders only (shared with Tonic where
+/// Tonic is installed; see SoundFolders), then the drives for browsing anywhere.
+/// Control+F at Places searches every sound folder at once (the user,
 /// 2026-12-03: "searching for a sound in all my places right there
 /// together"); in a folder it searches that folder and everything under it.
 ///
@@ -88,8 +87,8 @@ public sealed class PlacesForm : Form
     // ---------- places and folders ----------
 
     /// <summary>
-    /// Places are the sound folders and nothing else: the list Tonic keeps,
-    /// each added with Control+Shift+F and removable with Delete twice. Blake,
+    /// Places are the sound folders and nothing else,
+    /// each added with Control+Shift+F and removable with Delete twice. The user,
     /// 2026-12-03: fixed Windows places (Documents, Music, Desktop...) pulled in
     /// every project's test sounds, repeated Splice, and couldn't be removed.
     /// </summary>
@@ -243,7 +242,7 @@ public sealed class PlacesForm : Form
         Say("Its folder. " + Summary());
     }
 
-    /// <summary>Control+Shift+F: the folder you're in (or on) becomes a sound folder, in Tonic too.</summary>
+    /// <summary>Control+Shift+F: the folder you're in (or on) becomes a sound folder (in Tonic too, if the list is shared).</summary>
     private void AddSoundFolder()
     {
         var folder = Selected() is { IsFolder: true, Path: { } p } && _folder != null && p != Directory.GetParent(_folder)?.FullName ? p : _folder;
@@ -251,7 +250,7 @@ public sealed class PlacesForm : Form
         if (SoundFolders.Add(folder, out var covering))
         {
             Indexes.Clear();
-            Say($"{Readable(Path.GetFileName(folder.TrimEnd('\\')))} is now a sound folder, here and in Tonic.");
+            Say($"{Readable(Path.GetFileName(folder.TrimEnd('\\')))} is now a sound folder{SoundFolders.AlsoInTonic()}.");
         }
         else
             Say($"Already covered by the sound folder {Readable(covering!.Name)}.");
@@ -261,8 +260,8 @@ public sealed class PlacesForm : Form
     private DateTime _deleteArmedAt;
 
     /// <summary>
-    /// Delete twice on a sound folder at Places stops it being one, here and in
-    /// Tonic; the folder and its sounds are untouched. Twice, as in Tonic, so a
+    /// Delete twice on a sound folder at Places stops it being one (in Tonic
+    /// too, if the list is shared); the folder and its sounds are untouched. Twice, as in Tonic, so a
     /// stray key does nothing. The usual Windows places stay.
     /// </summary>
     private void RemoveSoundFolder()
@@ -283,16 +282,16 @@ public sealed class PlacesForm : Form
         Indexes.Clear(); // the place around it (Documents) must re-read its sounds
         LoadFolder(null, null);
         if (_list.Items.Count > 0) { _refreshing = true; _list.SelectedIndex = Math.Min(at, _list.Items.Count - 1); _refreshing = false; }
-        Say($"{Readable(folder.Name)} is no longer a sound folder, here or in Tonic.");
+        Say($"{Readable(folder.Name)} is no longer a sound folder{SoundFolders.AlsoInTonic("here or")}.");
     }
 
-    private const string KeyHelp =
+    private static readonly string KeyHelp =
         "Places keys. Arrows move, and each sound plays as you land on it. Space plays it again or stops it. " +
         "Enter opens a folder, or opens the sound in Dendrite. Backspace goes up a folder, or out of search results. " +
         "Control Home goes back to Places. " +
         "Control F searches: at Places, every sound folder at once; in a folder, that folder and everything under it. " +
         "Type words, a tempo like 120, or a key like A minor; Down or Enter moves into the results. " +
-        "Alt Enter on a result opens its folder. Control Shift F makes a folder a sound folder, here and in Tonic; Delete twice on a sound folder at Places removes it. " +
+        "Alt Enter on a result opens its folder. Control Shift F makes a folder a sound folder" + SoundFolders.AlsoInTonic() + "; Delete twice on a sound folder at Places removes it. " +
         "Escape clears a search, or closes Places.";
 
     private void OnListKey(object? sender, KeyEventArgs e)

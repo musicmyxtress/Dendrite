@@ -30,7 +30,7 @@ public sealed class SoundIndex
 
     /// <summary>
     /// A file worth listing as a sound: an audio extension, and not one of the
-    /// "._" files macOS leaves beside every file it copies (Blake's Splice
+    /// "._" files macOS leaves beside every file it copies (one Splice
     /// folder had 1,359): they carry the extension but no audio, and failed
     /// to load from every browser.
     /// </summary>

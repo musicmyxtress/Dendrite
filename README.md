@@ -66,7 +66,7 @@ Press F1 in any Dendrite window to hear its keys. These are the main ones.
 ## Where Dendrite keeps things
 
 - Versions, settings (`prefs.json`) and a log of the current run (`dendrite.log`) are in `%LOCALAPPDATA%\Dendrite`. If something goes wrong, the log is the place to look, and it's handy to attach to a bug report.
-- The list of sound folders for Places is saved in `%APPDATA%\Tonic\sound-folders.json`. Dendrite shares this list with Tonic, a DAW by the same author.
+- The list of sound folders for Places is saved in `%APPDATA%\Dendrite\sound-folders.json`.
 
 ## Building from source
 
