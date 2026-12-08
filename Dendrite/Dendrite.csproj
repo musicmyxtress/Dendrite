@@ -26,6 +26,8 @@
     <Content Include="lib\*.dll">
       <Link>%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <!-- Kept out of the single-file release exe, so it still sits beside Dendrite.exe where NVDA's P/Invoke looks. -->
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
   </ItemGroup>
 

@@ -42,9 +42,14 @@ public sealed class CdpRangeException : CdpException
 /// </summary>
 public static class CdpRunner
 {
-    /// <summary>Where the CDP programs live. KILN_CDP overrides the default install.</summary>
+    /// <summary>
+    /// Where the CDP programs live. The DENDRITE_CDP environment variable
+    /// overrides the default install (KILN_CDP, from before the rename, still works).
+    /// </summary>
     public static string ProgramsFolder { get; } =
-        Environment.GetEnvironmentVariable("KILN_CDP") is { Length: > 0 } env ? env : @"C:\CDPR8\_cdp\_cdprogs";
+        Environment.GetEnvironmentVariable("DENDRITE_CDP") is { Length: > 0 } env ? env
+        : Environment.GetEnvironmentVariable("KILN_CDP") is { Length: > 0 } old ? old
+        : @"C:\CDPR8\_cdp\_cdprogs";
 
     public static bool Installed => File.Exists(Path.Combine(ProgramsFolder, "modify.exe"));
 

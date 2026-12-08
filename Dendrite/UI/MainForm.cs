@@ -114,7 +114,7 @@ public sealed class MainForm : Form
         {
             _summary.Focus();
             if (!CdpRunner.Installed)
-                Say($"CDP isn't installed where Dendrite expects it, {CdpRunner.ProgramsFolder}. Processes won't work.");
+                Say($"CDP isn't installed where Dendrite expects it, {CdpRunner.ProgramsFolder}. Processes won't work. Install CDP there, or set the DENDRITE_CDP environment variable to its programs folder.");
             else if (openAtStart != null) Open(openAtStart);
             else Say("Dendrite. Press Control O to open a sound, or Alt G for generators.");
             Refresh();
